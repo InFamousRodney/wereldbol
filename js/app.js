@@ -255,7 +255,8 @@ function syncGlobe() {
     if (ed && ed.type === 'wish') { wishes = wishes.filter(w => w.id !== ed.item.id); wishes.push(ed.item); }
     for (const w of wishes) {
       const focus = ed && ed.type === 'wish' && ed.item.id === w.id;
-      pins.push({ kind: 'wish', lat: w.lat, lng: w.lng, label: w.name, dim: !!ed && !focus, sel: focus, ref: { type: 'wish', id: w.id } });
+      const twin = src.trips.some(t => t.stops.some(x => (x.cc || '') === (w.cc || '') && norm(x.name || '') === norm(w.name || '')));
+      pins.push({ kind: 'wish', lat: w.lat, lng: w.lng, label: twin && !focus ? '' : w.name, dim: !!ed && !focus, sel: focus, ref: { type: 'wish', id: w.id } });
     }
   }
   if (ui.tap) pins.push({ kind: 'wish', lat: ui.tap.lat, lng: ui.tap.lng, label: '', sel: true, ref: null });
@@ -467,11 +468,31 @@ function renderWishes(view) {
   view.append(h('p', { class: 'hint' }, 'Je kunt ook op de bol tikken om een plek te prikken.'));
   view.append(h('div', { class: 'group-h' }, h('h2', {}, 'Hier willen we nog heen'), h('span', {}, src.wishes.length ? String(src.wishes.length) : '')));
   if (!src.wishes.length) return view.append(h('p', { class: 'empty' }, 'Nog geen dromen. Voeg de eerste plek toe.'));
-  const list = [...src.wishes].sort((a, b) => a.name.localeCompare(b.name, 'nl'));
-  view.append(h('ul', { class: 'rows' }, list.map(w => h('li', {}, h('button', { class: 'row', type: 'button', onclick: () => openWish(w) },
-    mark('wish'),
-    h('span', {}, h('b', {}, w.name), h('span', { class: 'sub' }, [countryName(w.cc), w.note].filter(Boolean).join(' · '))),
-    h('span', { class: 'when' }, w.season ? SEASONS.find(s => s[0] === w.season)[1] : ''))))));
+  // per seizoen, te beginnen bij het seizoen van nu: zo zie je waar je binnenkort heen zou kunnen
+  const cycle = ['lente', 'zomer', 'herfst', 'winter'], nowS = ['winter', 'winter', 'lente', 'lente', 'lente', 'zomer', 'zomer', 'zomer', 'herfst', 'herfst', 'herfst', 'winter'][new Date().getMonth()];
+  const order = [...cycle.slice(cycle.indexOf(nowS)), ...cycle.slice(0, cycle.indexOf(nowS)), ''], items = [];
+  for (const k of order) {
+    const group = src.wishes.filter(w => (cycle.includes(w.season) ? w.season : '') === k).sort((a, b) => a.name.localeCompare(b.name, 'nl'));
+    if (!group.length) continue;
+    items.push(h('li', { class: 'year' }, k ? SEASONS.find(x => x[0] === k)[1] + (k === nowS ? ' · nu' : '') : 'Het hele jaar'));
+    for (const w of group) {
+      const been = beenAt(w);
+      items.push(h('li', {}, h('button', { class: 'row', type: 'button', onclick: () => openWish(w) },
+        mark('wish'),
+        h('span', {}, h('b', {}, w.name), h('span', { class: 'sub' }, [countryName(w.cc), w.note].filter(Boolean).join(' · '))),
+        h('span', { class: 'when' }, been ? 'al geweest' : ''))));
+    }
+  }
+  view.append(h('ul', { class: 'rows' }, items));
+}
+// Zijn jullie op deze plek al geweest? Dezelfde naam in hetzelfde land, of vlakbij.
+function beenAt(place) {
+  let best = null;
+  for (const t of state.trips) {
+    if (t.status !== 'done') continue;
+    if (t.stops.some(x => (x.cc || '') === (place.cc || '') && (norm(x.name || '') === norm(place.name || '') || km(x, place) < 20)) && (!best || (t.start || '') > (best.start || ''))) best = t;
+  }
+  return best;
 }
 function renderStats(view) {
   if (isEmpty() && !home()) return view.append(h('p', { class: 'empty' }, 'Hier komen jullie cijfers zodra je een reis hebt toegevoegd: landen, kilometers, nachten en hoeveel van de wereld jullie hebben gezien.'));
@@ -598,6 +619,7 @@ function cancelDraft() {
     // was hij al bewaard omdat de app naar de achtergrond ging, dan gaat hij nu weer weg
     ed.deleting = true;
     if (ed.saved) (ed.type === 'trip' ? store.deleteTrip(ed.item.id) : store.deleteWish(ed.item.id)).catch(saveFailed);
+    if (ed.backTab) ui.tab = ed.backTab;
     closeEditor();
   };
   if (!ed.touched) return drop();
@@ -1316,33 +1338,41 @@ function openWish(wish, isNew) {
   note.value = item.note || '';
   const plans = state.trips.filter(t => t.status !== 'done' && !tripOver(t));
   const target = h('select', { id: 'wish-target' }, h('option', { value: '' }, 'Een nieuwe reis'), plans.map(t => h('option', { value: t.id }, t.name || 'Naamloze reis')));
+  const been = beenAt(item);
+  // van droom naar reis: gepland, of meteen als gemaakte reis
+  const toTrip = kind => {
+    const place = { name: item.name || 'Plek', cc: item.cc, lat: item.lat, lng: item.lng };
+    const existing = kind === 'plan' ? state.trips.find(t => t.id === target.value) : null;
+    const ed0 = ui.editing; ed0.dirty = false; clearTimeout(saveT);
+    // bij een nieuwe reis verdwijnt de droom pas als die reis ook echt bewaard is
+    ed0.deleting = true;
+    if (ed0.saved && existing) store.deleteWish(item.id).catch(saveFailed);
+    ui.editing = null; ui.tab = 'trips';
+    openTrip(existing || null, kind);
+    if (!existing) ui.editing.backTab = 'wishes';
+    if (!existing && ed0.saved) ui.editing.fromWish = item.id;
+    if (!existing && !ui.editing.item.name) { ui.editing.item.name = place.name; $('trip-name').value = place.name; }
+    addStop(place);
+    if (item.note && !ui.editing.item.note) { ui.editing.item.note = item.note; $('trip-note').value = item.note; }
+    toast(existing ? `${place.name} staat nu in ${existing.name || 'de reis'}` : kind === 'done' ? 'Vul de datums in en tik op Bewaar; de droom gaat dan van de lijst' : 'Tik op Bewaar om er een geplande reis van te maken');
+  };
   $('editor').replaceChildren(
     ...(isNew ? [draftTop(), h('div', { class: 'ed-row' }, h('span', { class: 'lbl' }, countryName(item.cc) || 'Droomplek'))] : [editorTop(h('span', { class: 'lbl', style: 'padding-right:8px' }, countryName(item.cc) || 'Droomplek'))]), h('div', { class: 'name-field' }, field('Naam van de plek', name, true)),
     h('div', { class: 'fields' }, field('Beste tijd', season, true), field('Notitie', note, true)),
+    been && !isNew ? h('p', { class: 'hint', id: 'wish-been' }, `Jullie waren hier al: ${been.name || 'een reis'}${when(been) ? ', ' + when(been) : ''}.`) : '',
     ...(isNew ? [] : [
     h('div', { class: 'group-h' }, h('h2', {}, 'Er een reis van maken')),
     h('div', { class: 'fields' }, field('Toevoegen aan', target, true)),
-    h('div', { class: 'add-row' }, h('button', { class: 'btn primary wide', type: 'button', id: 'wish-plan', onclick: () => {
-      const place = { name: item.name || 'Plek', cc: item.cc, lat: item.lat, lng: item.lng };
-      const existing = state.trips.find(t => t.id === target.value);
-      const ed0 = ui.editing; ed0.dirty = false; clearTimeout(saveT);
-      // bij een nieuwe reis verdwijnt de droom pas als die reis ook echt bewaard is
-      ed0.deleting = true;
-      if (ed0.saved && existing) store.deleteWish(item.id).catch(saveFailed);
-      ui.editing = null; ui.tab = 'trips';
-      openTrip(existing || null, 'plan');
-      if (!existing && ed0.saved) ui.editing.fromWish = item.id;
-      if (!existing && !ui.editing.item.name) { ui.editing.item.name = place.name; $('trip-name').value = place.name; }
-      addStop(place);
-      if (item.note && !ui.editing.item.note) { ui.editing.item.note = item.note; $('trip-note').value = item.note; }
-      toast(existing ? `${place.name} staat nu in ${existing.name || 'de reis'}` : 'Tik op Bewaar om er een geplande reis van te maken');
-    } }, 'Plan deze droom'))]),
-    isNew ? '' : h('div', { class: 'ed-foot' }, h('button', { class: 'btn danger', type: 'button', id: 'wish-delete', onclick: () => {
+    h('div', { class: 'stack' },
+      h('button', { class: 'btn primary', type: 'button', id: 'wish-plan', onclick: () => toTrip('plan') }, 'Plan deze droom'),
+      h('button', { class: 'btn', type: 'button', id: 'wish-done', onclick: () => toTrip('done') }, 'We zijn er geweest'))]),
+    isNew ? '' : h('div', { class: 'ed-foot' }, h('button', { class: 'btn danger', type: 'button', id: 'wish-delete', onclick: () => confirmBox('Droomplek verwijderen?', `${item.name || 'Deze droomplek'} gaat van jullie lijst. Dit kun je niet terugdraaien.`, 'Verwijder droomplek', () => {
       const ed0 = ui.editing; ed0.dirty = false; ed0.clash = null; clearTimeout(saveT);
       ed0.deleting = true;
       if (ed0.saved) store.deleteWish(item.id).catch(saveFailed);
       closeEditor();
-    } }, 'Verwijder droomplek')));
+      toast('De droomplek is verwijderd.');
+    }) }, 'Verwijder droomplek')));
   showEditor(true); $('editor').scrollTop = 0;
   renderTop(); syncGlobe();
   globe.flyTo(item.lat, item.lng, Math.max(globe.zoom, 3.5));
