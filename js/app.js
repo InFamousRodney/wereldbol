@@ -214,15 +214,15 @@ function syncGlobe() {
   for (const t of trips) {
     const kind = t.status === 'done' ? 'done' : 'plan';
     if (!p && !ui.layers[kind]) continue;
-    const focus = ed && ed.type === 'trip' && ed.item.id === t.id;
-    const dim = !!ed && !focus;
+    const focus = (ed && ed.type === 'trip' && ed.item.id === t.id) || (!ed && ui.reading === t.id);
+    const dim = (!!ed || !!ui.reading) && !focus;
     const w = p ? t._w : way(t);
     let nPts = w.pts.length, partial = -1;
     if (p && t === p.trips[p.ti]) { nPts = p.t >= 1 ? p.si + 1 : p.si; if (p.t < 1 && p.si > 0) partial = p.si - 1; }
     for (let i = 0; i < nPts; i++) {
       const s = w.pts[i];
       if (s.home) continue;
-      pins.push({ kind, fav: !!s.fav, lat: s.lat, lng: s.lng, label: s.name, dim, sel: focus && ed.stopId === s.id, ref: { type: 'trip', id: t.id, stopId: s.id } });
+      pins.push({ kind, fav: !!s.fav, lat: s.lat, lng: s.lng, label: s.name, dim, sel: !!ed && focus && ed.stopId === s.id, ref: { type: 'trip', id: t.id, stopId: s.id } });
       land(s, kind);
     }
     for (let i = 0; i < nPts - 1; i++) { const l = w.legs[i]; arcs.push({ kind, dim, via: l.via, pts: arc(l.a, l.b, l.via) }); }
@@ -345,7 +345,7 @@ function renderSync() {
 }
 function mark(kind) { return h('i', { class: 'mk mk-' + kind }); }
 function tripRow(t) {
-  return h('li', {}, h('button', { class: 'row', type: 'button', onclick: () => openTrip(t) },
+  return h('li', {}, h('button', { class: 'row', type: 'button', onclick: () => showTrip(t) },
     mark(t.status === 'done' ? 'done' : 'plan'),
     h('span', {}, h('b', {}, t.name || 'Naamloze reis'), h('span', { class: 'sub' }, factLine(t))),
     h('span', { class: 'when' }, when(t))));
@@ -420,6 +420,7 @@ function renderView() {
   renderTop();
   for (const b of $('tabs').children) b.setAttribute('aria-selected', String(b.dataset.tab === ui.tab));
   if (ui.editing) return;
+  if (ui.reading) return renderReader();
   const view = $('view');
   view.replaceChildren();
   if (!status.ready) return view.append(h('p', { class: 'empty' }, status.note ? 'Even geduld.' : 'Je reizen worden opgehaald.'));
@@ -465,6 +466,7 @@ function closeEditor() {
   if (ed0 && ed0.clash && !ed0.gone) toast(`Je wijziging aan ${clashNames(ed0.clash)} is niet bewaard: de ander wijzigde dat tegelijk.`, 6000);
   ui.editing = null; ui.tap = null; $('tapcard').hidden = true;
   showEditor(false); renderView(); syncGlobe();
+  if (ed0 && ed0.fromReader && !ed0.gone && ed0.item.status === 'done') openReader(ed0.item.id);
 }
 function field(label, control, full) {
   control.id ||= uid('f');
@@ -566,8 +568,66 @@ function editorTop(...right) {
   return h('div', { class: 'ed-top' }, h('button', { class: 'btn danger', type: 'button', id: 'ed-back', style: 'color:var(--ink)', onclick: closeEditor }, icon('back'), 'Klaar'), ...right);
 }
 
-function openTrip(trip, statusNew) {
+// ---------- lezen: een afgeronde reis als verhaal, bewerken is één tik verder
+const showTrip = t => (t.status === 'done' ? openReader(t.id) : openTrip(t));
+function openReader(id) {
   stopPlay();
+  ui.reading = id; ui.tab = 'trips';
+  showEditor(true); renderReader(true); syncGlobe();
+  const t = state.trips.find(x => x.id === id);
+  if (t && t.stops.length) fitPlaces(way(t).pts);
+}
+function closeReader() { ui.reading = null; showEditor(false); renderView(); syncGlobe(); }
+const shortDay = d => d.toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' }).replace('.', '');
+function renderReader(fresh) {
+  const t = state.trips.find(x => x.id === ui.reading), ed = $('editor'), top = fresh ? 0 : ed.scrollTop;
+  if (!t) { closeReader(); return toast('Deze reis bestaat niet meer.'); }
+  const f = tripFacts(t), w = f.w;
+  // datum per plek: begindatum plus de nachten ervoor
+  let day = null;
+  if (t.start) { const [y, m, d] = t.start.split('-').map(Number); day = new Date(y, m - 1, d); }
+  const totalsLine = [f.dist >= 1 && `${nf.format(Math.round(f.dist))} km`, f.nights && `${f.nights} ${f.nights === 1 ? 'nacht' : 'nachten'}`, f.co2 >= 1 && `ca. ${nf.format(Math.round(f.co2))} kg CO₂ per persoon`, f.cost > 0 && `${eur.format(f.cost)} uitgegeven`].filter(Boolean).join(' · ');
+  const body = [];
+  let n = 0, any = false;
+  w.pts.forEach((s, i) => {
+    if (i > 0) { const l = w.legs[i - 1]; body.push(h('div', { class: 'leg rd-leg' }, `${(VIA.find(v => v[0] === l.via) || VIA[1])[1]} · ${legText(l)}`)); }
+    if (s.home) return body.push(h('div', { class: 'rd-home' }, icon('home'), i ? 'Weer thuis' : `Vertrek uit ${s.name}`));
+    n++;
+    const nights = +s.nights || 0;
+    let dates = '';
+    if (day) { const a = new Date(day); day.setDate(day.getDate() + nights); dates = nights ? `${shortDay(a)} – ${shortDay(day)}` : shortDay(a); }
+    const sub = [countryName(s.cc), (regionOf(s) || {}).n, dates, nights ? `${nights} ${nights === 1 ? 'nacht' : 'nachten'}` : ''].filter(Boolean).join(' · ');
+    const story = (s.story || '').trim(), photos = store.photos ? s.photos || [] : [];
+    if (story || photos.length) any = true;
+    const grid = h('div', { class: 'rd-photos' + (photos.length === 1 ? ' one' : photos.length % 2 ? ' odd' : '') });
+    for (const id of photos) {
+      const img = h('img', { alt: `Foto bij ${s.name}`, loading: 'lazy' });
+      photoURL(id).then(u => { if (u) img.src = u; });
+      grid.append(h('button', { class: 'ph', type: 'button', 'aria-label': 'Foto groot bekijken', onclick: () => viewPhoto(s, id, true) }, img));
+    }
+    body.push(h('section', { class: 'rd-stop', id: 'rd-' + s.id },
+      h('button', { class: 'rd-name', type: 'button', 'aria-label': `${s.name} op de bol tonen`, onclick: () => globe && globe.flyTo(s.lat, s.lng, Math.max(globe.zoom, 3.5)) },
+        h('span', { class: 'num' }, String(n)), h('b', {}, s.name), s.fav && icon('star')),
+      sub && h('p', { class: 'rd-sub' }, sub),
+      story && h('p', { class: 'rd-story' }, story),
+      photos.length ? grid : null));
+  });
+  ed.replaceChildren(
+    h('div', { class: 'ed-top' },
+      h('button', { class: 'btn danger', type: 'button', id: 'rd-back', style: 'color:var(--ink)', onclick: closeReader }, icon('back'), 'Terug'),
+      h('button', { class: 'btn', type: 'button', id: 'rd-edit', onclick: () => { ui.reading = null; openTrip(t); ui.editing.fromReader = true; } }, 'Bewerk')),
+    h('h2', { class: 'rd-title' }, t.name || 'Naamloze reis'),
+    h('p', { class: 'rd-when' }, when(t) || 'Zonder datum'),
+    totalsLine ? h('p', { class: 'totals' }, totalsLine) : '',
+    (t.note || '').trim() ? h('p', { class: 'rd-story rd-note' }, t.note.trim()) : '',
+    ...body,
+    !t.stops.length ? h('p', { class: 'empty' }, 'Deze reis heeft nog geen plekken. Tik op Bewerk om de route toe te voegen.')
+      : !any ? h('p', { class: 'hint rd-tip' }, "Nog geen verhaal of foto's bij deze reis. Tik op Bewerk en open bij een plek \"Verhaal en foto's\".") : '');
+  ed.scrollTop = top;
+}
+
+function openTrip(trip, statusNew) {
+  stopPlay(); ui.reading = null;
   const item = trip ? structuredClone(trip) : { id: uid('t'), name: '', status: statusNew || 'plan', start: '', end: '', note: '', stops: [] };
   item.todos ||= []; item.costs ||= [];
   ui.editing = { type: 'trip', item, saved: !!trip, draft: !trip, seen: !!trip, base: trip ? structuredClone(item) : null, dirty: false, stopId: null, open: new Set() };
@@ -598,7 +658,7 @@ function openTrip(trip, statusNew) {
     section('sec-cost', 'Budget', h('div', { id: 'list-cost' })),
     h('div', { class: 'fields' }, field('Notities', note, true)),
     !trip ? '' : h('div', { class: 'ed-foot' }, h('button', { class: 'btn danger', type: 'button', id: 'trip-delete', onclick: () => confirmBox('Reis verwijderen?', `${item.name || 'Deze reis'} en de route verdwijnen. Dit kun je niet terugdraaien.`, 'Verwijder reis', () => {
-      const ed0 = ui.editing; ed0.dirty = false; ed0.clash = null; clearTimeout(saveT);
+      const ed0 = ui.editing; ed0.dirty = false; ed0.clash = null; ed0.fromReader = false; clearTimeout(saveT);
       for (const s of item.stops) dropPhotos(s.photos);
       if (ed0.saved) store.deleteTrip(item.id).catch(saveFailed);
       closeEditor();
@@ -655,7 +715,10 @@ function renderStops() {
       h('div', { class: 'tools' },
         h('button', { class: 'icon-btn', type: 'button', disabled: i === 0, 'aria-label': `${s.name} eerder in de route`, onclick: () => move(-1) }, icon('up')),
         h('button', { class: 'icon-btn', type: 'button', disabled: i === stops.length - 1, 'aria-label': `${s.name} later in de route`, onclick: () => move(1) }, icon('down')),
-        h('button', { class: 'icon-btn', type: 'button', 'aria-label': `Verwijder ${s.name}`, onclick: () => { dropPhotos(s.photos); stops.splice(i, 1); touch(true); } }, icon('x'))),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': `Verwijder ${s.name}`, onclick: () => {
+          const go = () => { dropPhotos(s.photos); stops.splice(stops.indexOf(s), 1); touch(true); };
+          if ((s.story || '').trim() || (s.photos || []).length) confirmBox(`${s.name} verwijderen?`, "Het verhaal en de foto's bij deze plek verdwijnen ook. Dit kun je niet terugdraaien.", 'Verwijder plek', go); else go();
+        } }, icon('x'))),
       h('div', { class: 'meta' },
         [countryName(s.cc) || 'Onbekend land', (regionOf(s) || {}).n].filter(Boolean).join(' · '), h('span', { class: 'sp' }),
         h('input', { type: 'number', id: `nights-${s.id}`, min: '0', max: '365', inputmode: 'numeric', value: String(s.nights ?? 0), 'aria-label': `Nachten in ${s.name}`, oninput: e => { s.nights = Math.max(0, Math.min(365, Math.round(+e.target.value || 0))); touch(); } }),
@@ -707,9 +770,10 @@ async function shrink(file) {
   for (const q of [0.7, 0.55, 0.4]) { if (!store.photos.max || blob.size <= 650000) break; blob = await enc(q); }
   return blob;
 }
-async function viewPhoto(stop, id) {
+async function viewPhoto(stop, id, readOnly) {
   const img = h('img', { class: 'big', alt: `Foto bij ${stop.name}` });
   img.src = (await photoURL(id)) || '';
+  if (readOnly) return panel(stop.name, img);
   panel(stop.name, img, h('div', { class: 'stack' }, h('button', { class: 'btn danger', type: 'button', id: 'photo-delete', onclick: () => {
     stop.photos = stop.photos.filter(x => x !== id); dropPhotos([id]); closeModal(); touch(true);
   } }, 'Verwijder foto')));
@@ -749,7 +813,7 @@ function renderCosts() {
 }
 
 function openWish(wish, isNew) {
-  stopPlay();
+  stopPlay(); ui.reading = null;
   const item = structuredClone(wish);
   ui.editing = { type: 'wish', item, saved: !isNew, draft: !!isNew, seen: !isNew, base: isNew ? null : structuredClone(item), dirty: !!isNew };
   ui.tab = 'wishes';
@@ -913,9 +977,10 @@ function onPin(pin) {
   }
   const t = src.trips.find(x => x.id === pin.ref.id);
   if (!t) return;
+  if (!ui.editing && ui.reading === t.id) { const el = $('rd-' + pin.ref.stopId); if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
   if (ui.editing) closeEditor();
   ui.tab = 'trips';
-  openTrip(t);
+  showTrip(t);
   if (ui.editing) { ui.editing.stopId = pin.ref.stopId; syncGlobe(); }
 }
 
@@ -924,6 +989,7 @@ function startPlay() {
   const trips = state.trips.filter(t => t.status === 'done' && t.stops.length).sort((a, b) => (a.start || '9999').localeCompare(b.start || '9999')).map(t => ({ ...t, _w: way(t) }));
   if (!trips.length) return toast('Er is nog geen afgeronde reis om af te spelen.');
   if (ui.editing) closeEditor();
+  if (ui.reading) closeReader();
   $('tapcard').hidden = true; ui.tap = null;
   ui.play = { trips, ti: 0, si: 0, t: 0, timer: 0 };
   if (!wide()) setSize('peek');
@@ -1190,7 +1256,7 @@ async function boot() {
   $('layers').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const k = b.dataset.layer; ui.layers[k] = !ui.layers[k]; b.setAttribute('aria-pressed', String(ui.layers[k])); syncGlobe(); });
   $('play').addEventListener('click', () => (ui.play ? stopPlay() : startPlay()));
   $('menu').addEventListener('click', openSettings);
-  addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('modal').hidden) closeModal(); else if (ui.editing) { if (ui.editing.draft) cancelDraft(); else closeEditor(); } } });
+  addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('modal').hidden) closeModal(); else if (ui.editing) { if (ui.editing.draft) cancelDraft(); else closeEditor(); } else if (ui.reading) closeReader(); } });
   // gaat de app naar de achtergrond, dan wordt ook een nieuwe, nog niet bewaarde reis vastgelegd: liever te veel dan kwijt
   addEventListener('pagehide', () => persist(true));
   document.addEventListener('visibilitychange', () => { if (document.hidden) persist(true); });

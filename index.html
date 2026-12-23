@@ -209,6 +209,24 @@ button { cursor: pointer; }
 .stop .meta .sp { flex: 1; }
 .ed-row { display: flex; justify-content: flex-end; align-items: center; margin: 0 0 8px; }
 .banner.clash { background: var(--plan-soft); color: var(--plan-ink); position: sticky; top: 0; z-index: 2; margin-bottom: 10px; }
+.rd-title { font: 400 28px/1.1 var(--display); margin: 4px 0 4px; }
+.rd-when { margin: 0; font-size: 14px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.rd-stop { padding: 12px 0 4px; }
+.rd-name { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: none; padding: 0; color: var(--ink); text-align: left; font-size: 19px; }
+.rd-name .num { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--ink); color: var(--paper); font-size: 13px; font-weight: 700; display: grid; place-items: center; }
+.rd-name svg { width: 16px; height: 16px; color: var(--been); }
+.rd-sub { margin: 4px 0 0 34px; font-size: 13px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.rd-story { margin: 10px 0 0; font-size: 16px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rd-note { padding: 12px 14px; background: var(--paper-2); border-radius: 12px; font-size: 15px; }
+.rd-photos { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
+.rd-photos.one { grid-template-columns: 1fr; }
+.rd-photos .ph { aspect-ratio: 4 / 3; border-radius: 12px; }
+.rd-photos.odd .ph:first-child { grid-column: 1 / -1; aspect-ratio: 16 / 9; }
+.rd-leg { padding-left: 34px; }
+.rd-leg::before { left: 11px; }
+.rd-home { display: flex; align-items: center; gap: 10px; padding: 8px 0; font-size: 14px; color: var(--ink-soft); }
+.rd-home svg { width: 18px; height: 18px; margin: 0 3px; }
+.rd-tip { margin-top: 16px; }
 .ed-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 22px; flex-wrap: wrap; }
 .hint { font-size: 13px; color: var(--ink-soft); margin: 8px 0 0; }
 .totals { font-size: 13px; color: var(--ink-soft); margin: 10px 0 0; font-variant-numeric: tabular-nums; }
