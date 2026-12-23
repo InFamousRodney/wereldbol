@@ -150,19 +150,25 @@ function factLine(t) {
   if (f.dist >= 1) parts.push(`${nf.format(Math.round(f.dist))} km`);
   return parts.join(' · ');
 }
+// De 195 landen waar het percentage over gaat: de 193 VN-lidstaten plus Vaticaanstad en Palestina.
+// Alles wat de kaart verder kent (Groenland, Hongkong, Aruba) telt als gebied, niet als land.
+const LANDS = new Set('AF AL DZ AD AO AG AR AM AU AT AZ BS BH BD BB BY BE BZ BJ BT BO BA BW BR BN BG BF BI CV KH CM CA CF TD CL CN CO KM CG CD CR CI HR CU CY CZ DK DJ DM DO EC EG SV GQ ER EE SZ ET FJ FI FR GA GM GE DE GH GR GD GT GN GW GY HT HN HU IS IN ID IR IQ IE IL IT JM JP JO KZ KE KI KP KR KW KG LA LV LB LS LR LY LI LT LU MG MW MY MV ML MT MH MR MU MX FM MD MC MN ME MA MZ MM NA NR NP NL NZ NI NE NG MK NO OM PK PW PA PG PY PE PH PL PT QA RO RU RW KN LC VC WS SM ST SA SN RS SC SL SG SK SI SB SO ZA SS ES LK SD SR SE CH SY TJ TZ TH TL TG TO TT TN TR TM TV UG UA AE GB US UY UZ VU VE VN YE ZM ZW VA PS'.split(' '));
 function totals() {
-  const cc = new Set(), byCont = {}, regs = new Set();
-  let dist = 0, nights = 0, co2 = 0, cost = 0, favs = 0, planDist = 0, planN = 0, far = null;
+  const cc = new Set(), byCont = {}, regs = new Set(), favNames = [];
+  let dist = 0, nights = 0, co2 = 0, cost = 0, costPP = 0, favs = 0, planDist = 0, planN = 0, doneN = 0, far = null;
   const land = c => { if (!c) return; cc.add(c); const k = world.cont[c]; if (k) (byCont[k] ||= new Set()).add(c); };
+  const cur = status.ready ? onTrip() : null, nowTrip = cur && cur.t.status !== 'done' ? cur.t : null;
   for (const t of state.trips) {
     const f = tripFacts(t);
-    if (t.status !== 'done') { planN++; planDist += f.dist; continue; }
-    dist += f.dist; nights += f.nights; co2 += f.co2; cost += f.cost;
+    if (t.status !== 'done') { if (nowTrip && nowTrip.id === t.id) continue; planN++; planDist += f.dist; continue; }
+    doneN++;
+    dist += f.dist; nights += f.nights; co2 += f.co2; cost += f.cost; costPP += f.cost / Math.max(1, +t.people || 2);
     for (const c of f.cc) land(c);
-    for (const s of t.stops) { if (s.fav) favs++; const r = regionOf(s); if (r) regs.add(r.c + '|' + r.n); }
-    for (const l of f.w.legs) if (!far || l.d > far.d) far = { d: l.d, a: l.a.name, b: l.b.name };
+    for (const s of t.stops) { if (s.fav) { favs++; if (!favNames.includes(s.name)) favNames.push(s.name); } const r = regionOf(s); if (r) regs.add(r.c + '|' + r.n); }
+    for (const l of f.w.legs) if (!far || l.d > far.d) far = { d: l.d, a: l.a.home ? 'huis' : l.a.name, b: l.b.home ? 'huis' : l.b.name };
   }
-  return { cc, byCont, regs, dist, nights, co2, cost, favs, planDist, planN, far };
+  const lands = [...cc].filter(c => LANDS.has(c)), areas = [...cc].filter(c => !LANDS.has(c));
+  return { cc, lands, areas, byCont, regs, dist, nights, co2, cost, costPP, favs, favNames, planDist, planN, doneN, nowTrip, far };
 }
 
 // ---------- regio's (provincies, staten)
@@ -384,8 +390,8 @@ function renderTop() {
   const s = $('summary');
   if (!status.ready) s.textContent = 'Je reizen worden opgehaald';
   else {
-    const t = totals(), n = t.cc.size;
-    s.textContent = n ? `${n} ${n === 1 ? 'land' : 'landen'} · ${nf.format(Math.round(t.dist))} km samen` : 'Nog geen afgeronde reis';
+    const t = totals(), n = t.lands.length || t.areas.length, word = t.lands.length ? (n === 1 ? 'land' : 'landen') : (n === 1 ? 'gebied' : 'gebieden');
+    s.textContent = n ? `${n} ${word} · ${nf.format(Math.round(t.dist))} km samen` : 'Nog geen afgeronde reis';
   }
   const play = $('play');
   play.replaceChildren(icon(ui.play ? 'stop' : 'play'), ui.play ? 'Stop' : 'Speel af');
@@ -506,27 +512,33 @@ function beenAt(place) {
 function renderStats(view) {
   if (isEmpty() && !home()) return view.append(h('p', { class: 'empty' }, 'Hier komen jullie cijfers zodra je een reis hebt toegevoegd: landen, kilometers, nachten en hoeveel van de wereld jullie hebben gezien.'));
   const t = totals(), fig = (v, k) => h('div', { class: 'fig' }, h('div', { class: 'v' }, v), h('div', { class: 'k' }, k));
-  const pct = (t.cc.size / 195) * 100;
+  const nL = t.lands.length, pct = (nL / 195) * 100, plural = (n, one, many) => `${nf.format(n)} ${n === 1 ? one : many}`;
   view.append(h('div', { class: 'figures' },
-    fig(String(t.cc.size), t.cc.size === 1 ? 'land bezocht' : 'landen bezocht'),
+    fig(String(t.doneN), t.doneN === 1 ? 'reis gemaakt' : 'reizen gemaakt'),
+    fig(String(nL), nL === 1 ? 'land bezocht' : 'landen bezocht'),
     fig(nf.format(Math.round(t.dist)), 'kilometer gereisd'),
-    fig(nf.format(t.nights), t.nights === 1 ? 'nacht van huis' : 'nachten van huis'),
-    fig((pct < 10 ? pct.toFixed(1).replace('.', ',') : Math.round(pct)) + '%', 'van de 195 landen')));
+    fig(nf.format(t.nights), t.nights === 1 ? 'nacht van huis' : 'nachten van huis')));
+  view.append(h('p', { class: 'totals', id: 'stat-pct' }, `${pct < 10 ? pct.toFixed(1).replace('.', ',') : Math.round(pct)}% van de 195 landen van de wereld` + (t.areas.length ? ` · daarnaast ${plural(t.areas.length, 'gebied', 'gebieden')}: ${countries(new Set(t.areas)).join(', ')}` : '')));
   const conts = Object.keys(t.byCont).sort((a, b) => t.byCont[b].size - t.byCont[a].size);
   view.append(h('div', { class: 'group-h' }, h('h2', {}, 'Per werelddeel'), h('span', {}, conts.length ? `${conts.length} van 7` : '')));
-  view.append(conts.length ? h('ul', { class: 'facts' }, conts.map(c => h('li', {}, `${CONT[c]} · ${t.byCont[c].size} ${t.byCont[c].size === 1 ? 'land' : 'landen'}`, h('span', { class: 'sub' }, countries(t.byCont[c]).join(', ')))))
+  view.append(conts.length ? h('ul', { class: 'facts' }, conts.map(c => { const L = [...t.byCont[c]].filter(x => LANDS.has(x)).length, A = t.byCont[c].size - L; return h('li', {}, `${CONT[c]} · ${[L && plural(L, 'land', 'landen'), A && plural(A, 'gebied', 'gebieden')].filter(Boolean).join(' en ')}`, h('span', { class: 'sub' }, countries(t.byCont[c]).join(', '))); }))
     : h('p', { class: 'empty' }, 'Markeer een reis als geweest om hier landen te zien.'));
-  view.append(h('div', { class: 'group-h' }, h('h2', {}, 'En verder')));
-  const facts = [];
-  if (t.regs.size) facts.push(h('li', {}, `${t.regs.size} ${t.regs.size === 1 ? 'regio' : "regio's"} bezocht`, h('span', { class: 'sub' }, [...t.regs].map(r => r.split('|')[1]).sort((a, b) => a.localeCompare(b, 'nl')).join(', '))));
-  if (t.favs) facts.push(h('li', {}, `${t.favs} ${t.favs === 1 ? 'favoriete plek' : 'favoriete plekken'}`));
-  if (t.far) facts.push(h('li', {}, `Verste sprong: ${nf.format(Math.round(t.far.d))} km`, h('span', { class: 'sub' }, `${t.far.a} naar ${t.far.b}`)));
-  if (t.dist > 0) facts.push(h('li', {}, `${(t.dist / 40075).toFixed(2).replace('.', ',')} keer de aarde rond`, h('span', { class: 'sub' }, 'De evenaar is 40.075 km lang')));
-  if (t.co2 >= 1) facts.push(h('li', {}, `Ongeveer ${nf.format(Math.round(t.co2))} kg CO₂ per persoon`, h('span', { class: 'sub' }, 'Grove schatting op basis van afstand en vervoer')));
-  if (t.cost > 0) facts.push(h('li', {}, `${eur.format(t.cost)} uitgegeven aan afgeronde reizen`));
-  facts.push(h('li', {}, t.planN ? `${t.planN} ${t.planN === 1 ? 'reis' : 'reizen'} gepland` : 'Geen reis gepland', t.planN ? h('span', { class: 'sub' }, `Samen ${nf.format(Math.round(t.planDist))} km`) : null));
-  facts.push(h('li', {}, `${state.wishes.length} ${state.wishes.length === 1 ? 'droomplek' : 'droomplekken'}`));
-  view.append(h('ul', { class: 'facts' }, facts));
+  // wat jullie gedaan hebben
+  const made = [];
+  if (t.regs.size) made.push(h('li', {}, `${t.regs.size} ${t.regs.size === 1 ? 'regio' : "regio's"} bezocht`, h('span', { class: 'sub' }, [...t.regs].map(r => r.split('|')[1]).sort((a, b) => a.localeCompare(b, 'nl')).join(', '))));
+  if (t.favs) made.push(h('li', {}, `${t.favs} ${t.favs === 1 ? 'favoriete plek' : 'favoriete plekken'}`, h('span', { class: 'sub' }, t.favNames.join(', '))));
+  if (t.far) made.push(h('li', {}, `Langste traject: ${nf.format(Math.round(t.far.d))} km`, h('span', { class: 'sub' }, `Van ${t.far.a} naar ${t.far.b}`)));
+  if (t.dist > 0) made.push(h('li', {}, `${(t.dist / 40075).toFixed(2).replace('.', ',')} keer de aarde rond`, h('span', { class: 'sub' }, 'De evenaar is 40.075 km lang')));
+  if (t.co2 >= 1) made.push(h('li', {}, `Ongeveer ${nf.format(Math.round(t.co2))} kg CO₂ per persoon`, h('span', { class: 'sub' }, 'Grove schatting op basis van afstand en vervoer')));
+  if (t.cost > 0) made.push(h('li', {}, `${eur.format(t.costPP)} per persoon uitgegeven`, h('span', { class: 'sub' }, `${eur.format(t.cost)} samen, verdeeld over het aantal personen per reis`)));
+  if (made.length) { view.append(h('div', { class: 'group-h' }, h('h2', {}, 'Gemaakt'))); view.append(h('ul', { class: 'facts' }, made)); }
+  // wat er nog komt
+  const ahead = [];
+  if (t.nowTrip) ahead.push(h('li', {}, 'Nu onderweg', h('span', { class: 'sub' }, `${t.nowTrip.name || 'Naamloze reis'}; telt mee zodra hij op Geweest staat`)));
+  ahead.push(h('li', {}, t.planN ? plural(t.planN, 'reis gepland', 'reizen gepland') : 'Geen reis gepland', t.planN ? h('span', { class: 'sub' }, `Samen ${nf.format(Math.round(t.planDist))} km`) : null));
+  ahead.push(h('li', {}, plural(state.wishes.length, 'droomplek', 'droomplekken')));
+  view.append(h('div', { class: 'group-h' }, h('h2', {}, 'Nog te gaan')));
+  view.append(h('ul', { class: 'facts' }, ahead));
 }
 function renderView() {
   renderTop();
