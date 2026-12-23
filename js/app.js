@@ -323,6 +323,14 @@ function initKeyboard() {
     if (el.closest('#editor') && !wide() && ui.size !== 'full') { ui.sizeBefore = ui.sizeBefore || ui.size; setSize('full'); }
     setTimeout(() => { keyboardRoom(); reveal(el); }, 320);
   });
+  // klaar met typen: het paneel zakt terug, zodat de bol weer in beeld is
+  document.addEventListener('focusout', e => {
+    if (!typing(e.target)) return;
+    setTimeout(() => {
+      if (typing(document.activeElement) || !ui.sizeBefore) return;
+      const back = ui.sizeBefore; ui.sizeBefore = null; setSize(back);
+    }, 250);
+  });
   if (self.visualViewport) visualViewport.addEventListener('resize', () => { keyboardRoom(); reveal(document.activeElement); });
 }
 function initGrip() {
@@ -403,12 +411,19 @@ function tripRow(t) {
       toast(`${t.name || 'De reis'} staat nu bij Geweest.`);
     } }, 'Zet op Geweest')));
 }
+const INSTALL_KEY = 'onze-wereldbol.safari';
+const inSafari = () => !(self.claude && self.claude.use) && 'standalone' in navigator && !navigator.standalone;
 function renderTrips(view) {
   const src = state;
   const byDate = (a, b) => (a.start || '9999').localeCompare(b.start || '9999');
   const plan = src.trips.filter(t => t.status !== 'done').sort(byDate);
   const done = src.trips.filter(t => t.status === 'done').sort((a, b) => (b.start || b.end || '').localeCompare(a.start || a.end || ''));
-  if (isEmpty()) view.append(h('div', { class: 'banner' }, h('b', {}, 'Jullie bol is nog leeg'), 'Voeg een reis toe die jullie al maakten, plan een nieuwe, of tik op de bol om een plek te prikken.'));
+  // Op een iPhone heeft de app op het beginscherm eigen opslag: wat je in Safari invoert, staat daar straks niet.
+  if (inSafari() && !lsNum(INSTALL_KEY)) view.append(h('div', { class: 'banner clash', id: 'install' },
+    h('b', {}, 'Zet deze app eerst op je beginscherm'),
+    'Tik onderin op Deel (het vierkantje met de pijl omhoog) en kies "Zet op beginscherm". Open de app daarna vanaf je beginscherm. Wat je hier in Safari invoert, staat straks niet in die app.',
+    h('div', { class: 'add-row' }, h('button', { class: 'btn quiet', type: 'button', id: 'install-skip', onclick: () => { lsSet(INSTALL_KEY, 1); renderView(); } }, 'Ik gebruik hem hier in Safari'))));
+  if (isEmpty()) view.append(h('div', { class: 'banner' }, h('b', {}, 'Jullie bol is nog leeg'), 'Leg een reis vast die jullie al maakten, plan een nieuwe, of tik op de bol om een plek te prikken.'));
   const on = status.ready ? onTrip() : null;
   if (on) view.append(nowBlock(on));
   const nx0 = nextTrip(), nx = nx0 && on && nx0.t.id === on.t.id ? null : nx0;
@@ -417,7 +432,7 @@ function renderTrips(view) {
     h('span', {}, nx.d === 0 ? 'vertrekken jullie: ' : nx.d === 1 ? 'dag tot ' : 'dagen tot ', h('b', {}, nx.t.name || 'de volgende reis'),
       todoLine(nx.t) && h('span', { class: 'todo' + (todoLine(nx.t).late ? ' late' : '') }, todoLine(nx.t).text))));
   view.append(h('div', { class: 'add-row' },
-    h('button', { class: 'btn primary', type: 'button', id: 'new-done', disabled: !status.ready, onclick: () => openTrip(null, 'done') }, icon('plus'), 'Reis toevoegen'),
+    h('button', { class: 'btn primary', type: 'button', id: 'new-done', disabled: !status.ready, onclick: () => openTrip(null, 'done') }, icon('plus'), 'Gemaakte reis'),
     h('button', { class: 'btn', type: 'button', id: 'new-plan', disabled: !status.ready, onclick: () => openTrip(null, 'plan') }, icon('plus'), 'Reis plannen')));
   view.append(h('div', { class: 'group-h' }, h('h2', {}, 'Gepland'), h('span', {}, plan.length ? String(plan.length) : '')));
   view.append(plan.length ? h('ul', { class: 'rows' }, plan.map(t => tripRow(t))) : h('p', { class: 'empty' }, 'Nog niets gepland. Begin een reis of maak er een van een droom.'));
@@ -561,6 +576,14 @@ function saveDraft() {
   ed.dirty = true;
   closeEditor();
   toast(ed.type === 'trip' ? 'De reis is toegevoegd.' : 'De droomplek is toegevoegd.');
+  if (ed.type === 'trip' && !home() && !lsNum('onze-wereldbol.thuisgevraagd')) {
+    lsSet('onze-wereldbol.thuisgevraagd', 1);
+    panel('Waar wonen jullie?',
+      h('p', {}, 'Met een thuisbasis tekent de app elke reis vanaf huis en telt hij de heen- en terugreis mee in de kilometers. Je kiest hem één keer.'),
+      h('div', { class: 'stack' },
+        h('button', { class: 'btn primary', type: 'button', id: 'ask-home', onclick: () => pickPlace('Waar wonen jullie?', place => { setSettings({ home: place }); toast('Thuisbasis bewaard.'); }) }, icon('home'), 'Kies thuisbasis'),
+        h('button', { class: 'btn quiet', type: 'button', onclick: closeModal }, 'Niet nu')));
+  }
 }
 function cancelDraft() {
   const ed = ui.editing;
@@ -842,7 +865,7 @@ function openTrip(trip, statusNew) {
     }) }, 'Verwijder reis')));
   showEditor(true); ed.scrollTop = 0;
   renderStops(); renderChecks('todo'); renderChecks('pack'); renderCosts(); renderTop(); syncGlobe();
-  if (item.stops.length) fitPlaces(way(item).pts); else if (!trip) name.focus({ preventScroll: true });
+  if (item.stops.length) fitPlaces(way(item).pts);
 }
 function addStop(place) {
   const ed = ui.editing;
@@ -1379,10 +1402,12 @@ function onTap(g, country) {
   const done = () => { ui.tap = null; card.hidden = true; };
   const acts = ui.editing && ui.editing.type === 'trip'
     ? [h('button', { class: 'btn primary', type: 'button', id: 'tap-add', onclick: () => { done(); addStop(place); } }, 'Zet in de route')]
-    : [h('button', { class: 'btn', type: 'button', id: 'tap-wish', onclick: () => { done(); if (ui.editing) closeEditor(); openWish({ id: uid('w'), ...place, season: '', note: '' }, true); } }, 'Droomplek'),
-       h('button', { class: 'btn primary', type: 'button', id: 'tap-trip', onclick: () => { done(); if (ui.editing) closeEditor(); openTrip(null, 'plan'); addStop(place); } }, 'Reis hierheen')];
+    : !city && !country ? [] // midden op zee valt er niets vast te leggen
+    : [h('button', { class: 'btn', type: 'button', id: 'tap-wish', onclick: () => { done(); if (ui.editing) closeEditor(); openWish({ id: uid('w'), ...place, season: '', note: '' }, true); } }, 'Droom'),
+       h('button', { class: 'btn primary', type: 'button', id: 'tap-done', onclick: () => { done(); if (ui.editing) closeEditor(); openTrip(null, 'done'); addStop(place); } }, 'Geweest'),
+       h('button', { class: 'btn', type: 'button', id: 'tap-trip', onclick: () => { done(); if (ui.editing) closeEditor(); openTrip(null, 'plan'); addStop(place); } }, 'Plannen')];
   card.replaceChildren(
-    h('div', { class: 't' }, h('b', {}, place.name), h('span', {}, city ? countryName(place.cc) : country ? 'Eigen plek, de naam kun je straks aanpassen' : 'Geen land gevonden')),
+    h('div', { class: 't' }, h('b', {}, acts.length ? place.name : 'Hier is zee'), h('span', {}, !acts.length ? 'Tik op land, of zoek een plaats via Gemaakte reis of Reis plannen.' : city ? countryName(place.cc) : country ? 'Eigen plek, de naam kun je straks aanpassen' : 'Geen land gevonden')),
     h('div', { class: 'acts' }, ...acts),
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Sluiten', onclick: () => { done(); syncGlobe(); } }, icon('x')));
   card.hidden = false;
