@@ -1082,7 +1082,8 @@ function onTrip() {
     const len = t.end && DATE.test(t.end) && t.end >= t.start ? Math.round((dayOf(t.end) - start) / DAY) : nights;
     const d = Math.round((today - start) / DAY);
     if (d < 0 || d > len) continue;
-    let cur = 0, idx = t.stops.length - 1, left = 0;
+    // zijn de nachten op maar loopt de reis volgens de einddatum nog door, dan blijf je op de laatste plek tot die datum
+    let cur = 0, idx = t.stops.length - 1, left = Math.max(0, len - d);
     for (let i = 0; i < t.stops.length; i++) { const n = +t.stops[i].nights || 0; if (d < cur + n) { idx = i; left = cur + n - d; break; } cur += n; }
     return { t, day: d + 1, days: len + 1, idx, stop: t.stops[idx], left };
   }
