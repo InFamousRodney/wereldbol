@@ -28,6 +28,7 @@ const ICONS = {
   down: '<path d="M6 10l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
   x: '<path d="M7 7l10 10M17 7L7 17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   gear: '<circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
+  cal: '<rect x="4" y="5.5" width="16" height="14.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   star: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" fill="currentColor"/>',
   home: '<path d="M4 11l8-7 8 7M6.5 9.5V20h11V9.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>',
   plus: '<path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
@@ -883,21 +884,60 @@ const LISTS = { todo: ['Bijvoorbeeld: vlucht boeken', 'Nog te regelen'], pack: [
 function renderChecks(kind) {
   const item = ui.editing.item, box = $('list-' + kind), rows = item.todos.filter(x => x.list === kind);
   const open = rows.filter(x => !x.done).length;
-  $(`sec-${kind}-cnt`).textContent = rows.length ? (open ? `${open} open` : 'alles klaar') : '';
+  const late = kind === 'todo' ? rows.filter(x => !x.done && isLate(x.due)).length : 0;
+  $(`sec-${kind}-cnt`).textContent = rows.length ? (open ? `${open} open${late ? ` · ${late} te laat` : ''}` : 'alles klaar') : '';
   const add = h('input', { id: `new-${kind}`, placeholder: LISTS[kind][0], 'aria-label': LISTS[kind][1], autocomplete: 'off', onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); push(); } } });
   const push = () => { const text = add.value.trim(); if (!text) return; item.todos.push({ id: uid('c'), list: kind, text, done: false }); touch(); renderChecks(kind); $(`new-${kind}`).focus(); };
   box.replaceChildren(
     ...rows.map(r => h('div', { class: 'crow' + (r.done ? ' done' : '') },
       h('input', { type: 'checkbox', id: `chk-${r.id}`, checked: r.done, 'aria-label': r.text, onchange: e => { r.done = e.target.checked; touch(); renderChecks(kind); } }),
       h('input', { id: `txt-${r.id}`, value: r.text, 'aria-label': 'Tekst', autocomplete: 'off', oninput: e => { r.text = e.target.value; touch(); } }),
+      kind === 'todo' && whoChip(r, 'who', 'Wie regelt dit', 'nog niemand', () => renderChecks(kind)),
+      kind === 'todo' && h('button', { class: 'due' + (r.due ? ' set' : '') + (!r.done && isLate(r.due) ? ' late' : ''), type: 'button', id: `due-${r.id}`, 'aria-label': r.due ? `Klaar voor ${dueText(r.due)}, tik om te wijzigen` : 'Datum kiezen waarop dit klaar moet zijn', onclick: () => pickDue(r, kind) }, r.due ? dueText(r.due) : icon('cal')),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': `Verwijder ${r.text}`, onclick: () => { item.todos = item.todos.filter(x => x !== r); touch(); renderChecks(kind); } }, icon('x')))),
     h('div', { class: 'crow new' }, add, h('button', { class: 'btn quiet', type: 'button', id: `add-${kind}`, onclick: push }, 'Voeg toe')),
+    kind === 'todo' && rows.length ? whoLegend('nog niemand') : '',
     kind === 'pack' && packSources(item).length ? h('button', { class: 'btn quiet wide', type: 'button', id: 'pack-copy', onclick: () => packPick(item) }, 'Neem over van een eerdere reis') : '',
     kind === 'pack' && rows.length ? h('button', { class: 'btn quiet wide', type: 'button', id: 'pack-base', onclick: () => {
       const list = rows.map(r => r.text.trim()).filter(Boolean), save = () => { setSettings({ pack: list }); renderChecks('pack'); toast('Dit is nu jullie basislijst voor nieuwe reizen.'); };
       if (basePack().length) confirmBox('Basislijst vervangen?', `De basislijst heeft nu ${basePack().length} ${basePack().length === 1 ? 'ding' : 'dingen'}. Die wordt vervangen door deze lijst.`, 'Vervang', save); else save();
     } }, 'Maak dit de basislijst') : '');
 }
+// ---------- met z'n tweeën: wie regelt het, wie betaalde
+function duo() {
+  const p = Array.isArray(state.settings.people) ? state.settings.people : [], set = [0, 1].map(i => (typeof p[i] === 'string' ? p[i].trim() : ''));
+  const names = set.map((n, i) => n || `Persoon ${i + 1}`);
+  let ini = set.map((n, i) => (n ? n[0].toUpperCase() : String(i + 1)));
+  if (set[0] && set[1] && ini[0] === ini[1]) ini = set.map(n => n[0].toUpperCase() + (n[1] || '').toLowerCase());
+  return { names, ini, named: !!(set[0] || set[1]) };
+}
+// Rondje dat rouleert: niemand, de een, de ander.
+function whoChip(row, key, what, none, after) {
+  const p = duo(), v = row[key] === 0 || row[key] === 1 ? row[key] : null;
+  return h('button', { class: 'who' + (v == null ? '' : ' p' + v), type: 'button', 'aria-label': `${what}: ${v == null ? none : p.names[v]}. Tik om te wisselen.`, onclick: () => {
+    if (v == null) row[key] = 0; else if (v === 0) row[key] = 1; else delete row[key];
+    touch(); after();
+  } }, v == null ? '–' : p.ini[v]);
+}
+function whoLegend(none) {
+  const p = duo();
+  return h('p', { class: 'hint legend' }, `${p.ini[0]} = ${p.names[0]} · ${p.ini[1]} = ${p.names[1]} · – = ${none}`,
+    p.named ? null : h('button', { class: 'link', type: 'button', onclick: () => goSettings('set-name-0') }, 'Vul jullie namen in'));
+}
+const isLate = due => !!due && DATE.test(due) && daysUntil(due) < 0;
+const dueText = due => { const [, m, d] = due.split('-').map(Number); return `${d} ${MONTHS[m - 1]}`; };
+function pickDue(row, kind) {
+  const inp = h('input', { type: 'date', id: 'due-date', value: row.due || '' });
+  const done = v => { if (v && DATE.test(v)) row.due = v; else delete row.due; closeModal(); touch(); renderChecks(kind); };
+  panel('Wanneer moet dit klaar zijn?',
+    h('p', {}, row.text || 'Deze taak'),
+    h('div', { class: 'fields' }, field('Klaar voor', inp, true)),
+    h('div', { class: 'stack' },
+      h('button', { class: 'btn primary', type: 'button', id: 'due-save', onclick: () => done(inp.value) }, 'Bewaar'),
+      row.due ? h('button', { class: 'btn', type: 'button', id: 'due-clear', onclick: () => done('') }, 'Geen datum') : null,
+      h('button', { class: 'btn quiet', type: 'button', onclick: closeModal }, 'Annuleer')));
+}
+
 // ---------- inpaklijst hergebruiken: de basislijst uit Instellingen of de lijst van een eerdere reis
 const basePack = () => (Array.isArray(state.settings.pack) ? state.settings.pack.filter(x => typeof x === 'string' && x.trim()) : []);
 const packKey = t => norm(t);
@@ -931,17 +971,25 @@ function renderCosts() {
   const item = ui.editing.item, box = $('list-cost');
   const sum = () => item.costs.reduce((a, c) => a + (+c.amount || 0), 0);
   const total = h('p', { class: 'totals', id: 'cost-total' });
-  const upd = () => { const t = sum(), n = Math.max(1, +item.people || 2); $('sec-cost-cnt').textContent = t ? eur.format(t) : ''; total.textContent = t ? `Totaal ${eur.format(t)} · ${eur.format(t / n)} per persoon` : 'Nog geen kosten ingevuld.'; };
+  const settle = h('p', { class: 'totals', id: 'cost-settle' });
+  const upd = () => {
+    const t = sum(), n = Math.max(1, +item.people || 2); $('sec-cost-cnt').textContent = t ? eur.format(t) : ''; total.textContent = t ? `Totaal ${eur.format(t)} · ${eur.format(t / n)} per persoon` : 'Nog geen kosten ingevuld.';
+    // wat de een voorschoot en de ander, gelijk gedeeld
+    const paid = [0, 1].map(i => item.costs.reduce((a, c) => a + (c.by === i ? +c.amount || 0 : 0), 0)), diff = Math.round((paid[0] - paid[1]) / 2), p = duo();
+    settle.hidden = !(paid[0] || paid[1]);
+    settle.textContent = diff === 0 ? 'Jullie hebben evenveel voorgeschoten: niets te verrekenen.' : `${p.names[diff > 0 ? 0 : 1]} krijgt ${eur.format(Math.abs(diff))} van ${p.names[diff > 0 ? 1 : 0]}, als jullie alles gelijk delen.`;
+  };
   const people = h('input', { type: 'number', id: 'cost-people', min: '1', max: '20', inputmode: 'numeric', value: String(item.people || 2), oninput: e => { item.people = Math.max(1, Math.min(20, Math.round(+e.target.value || 2))); touch(); upd(); } });
   box.replaceChildren(
     ...item.costs.map(c => h('div', { class: 'crow cost' },
       h('input', { id: `cl-${c.id}`, value: c.label, placeholder: 'Bijvoorbeeld: vluchten', 'aria-label': 'Omschrijving', autocomplete: 'off', oninput: e => { c.label = e.target.value; touch(); } }),
       h('span', { class: 'eur' }, '€'),
       h('input', { type: 'number', id: `ca-${c.id}`, min: '0', step: '1', inputmode: 'decimal', value: c.amount ? String(c.amount) : '', placeholder: '0', 'aria-label': 'Bedrag in euro', oninput: e => { c.amount = Math.max(0, +e.target.value || 0); touch(); upd(); } }),
+      whoChip(c, 'by', 'Wie betaalde dit', 'samen betaald', renderCosts),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': `Verwijder ${c.label || 'kostenpost'}`, onclick: () => { item.costs = item.costs.filter(x => x !== c); touch(); renderCosts(); } }, icon('x')))),
     h('div', { class: 'add-row' }, h('button', { class: 'btn quiet wide', type: 'button', id: 'add-cost', onclick: () => { const c = { id: uid('k'), label: '', amount: 0 }; item.costs.push(c); touch(); renderCosts(); $(`cl-${c.id}`).focus(); } }, icon('plus'), 'Kostenpost toevoegen')),
     h('div', { class: 'fields' }, field('Aantal personen', people)),
-    total);
+    total, settle, item.costs.length ? whoLegend('samen betaald') : '');
   upd();
 }
 
@@ -1173,11 +1221,11 @@ function readBackup(text) {
   const set = d.settings && typeof d.settings === 'object' ? d.settings : {};
   return {
     photos,
-    settings: { ...(set.home && typeof set.home === 'object' ? { home: cleanPlace(set.home) } : {}), regions: !!set.regions, names: set.names !== false, ...(arr(set.pack).length ? { pack: arr(set.pack).slice(0, 300).map(x => str(x, 200).trim()).filter(Boolean) } : {}) },
+    settings: { ...(set.home && typeof set.home === 'object' ? { home: cleanPlace(set.home) } : {}), regions: !!set.regions, names: set.names !== false, ...(arr(set.people).length ? { people: [0, 1].map(i => str(set.people[i], 30).trim()) } : {}), ...(arr(set.pack).length ? { pack: arr(set.pack).slice(0, 300).map(x => str(x, 200).trim()).filter(Boolean) } : {}) },
     trips: d.trips.slice(0, 2000).map(t => ({ id: uid('t'), name: str(t.name, 120), status: t.status === 'done' ? 'done' : 'plan', start: DATE.test(t.start) ? t.start : '', end: DATE.test(t.end) ? t.end : '', note: str(t.note, 5000),
       home: t.home !== false, ...(isVia(t.backVia) ? { backVia: t.backVia } : {}), ...(str(t.backNote, 80) ? { backNote: str(t.backNote, 80) } : {}), people: Math.round(num(t.people || 2, 1, 20)),
-      todos: arr(t.todos).slice(0, 300).map(c => ({ id: uid('c'), list: c.list === 'pack' ? 'pack' : 'todo', text: str(c.text, 200), done: !!c.done })),
-      costs: arr(t.costs).slice(0, 300).map(c => ({ id: uid('k'), label: str(c.label, 120), amount: num(c.amount, 0, 1e7) })),
+      todos: arr(t.todos).slice(0, 300).map(c => ({ id: uid('c'), list: c.list === 'pack' ? 'pack' : 'todo', text: str(c.text, 200), done: !!c.done, ...(c.who === 0 || c.who === 1 ? { who: c.who } : {}), ...(DATE.test(c.due) ? { due: c.due } : {}) })),
+      costs: arr(t.costs).slice(0, 300).map(c => ({ id: uid('k'), label: str(c.label, 120), amount: num(c.amount, 0, 1e7), ...(c.by === 0 || c.by === 1 ? { by: c.by } : {}) })),
       stops: arr(t.stops).slice(0, 200).map(s => ({ id: uid('s'), ...cleanPlace(s), nights: Math.round(num(s.nights, 0, 365)), ...(isVia(s.via) ? { via: s.via } : {}), ...Object.fromEntries([['viaNote', 80], ['stayName', 120], ['stayAddr', 200], ['stayCode', 60], ['stayLink', 500]].filter(([k]) => str(s[k], 1)).map(([k, n]) => [k, str(s[k], n)])), note: str(s.note, 2000), story: str(s.story, 5000), fav: !!s.fav, photos: arr(s.photos).filter(x => typeof x === 'string' && photos[x]).slice(0, 50) })) })),
     wishes: d.wishes.slice(0, 2000).map(w => ({ id: uid('w'), ...cleanPlace(w), season: SEASONS.some(s => s[0] === w.season) ? w.season : '', note: str(w.note, 2000) })),
   };
@@ -1196,7 +1244,7 @@ function setSettings(patch) {
   store.saveSettings(state.settings).catch(saveFailed);
   if (regionsOn() && !regions) loadRegions().then(() => { syncGlobe(); renderView(); }, () => toast("De regio's konden niet worden geladen."));
   renderView(); syncGlobe();
-  if (ui.editing && ui.editing.type === 'trip') renderStops();
+  if (ui.editing && ui.editing.type === 'trip') { renderStops(); if ('people' in patch) { renderChecks('todo'); renderCosts(); } }
 }
 // ---------- samen gebruiken (gedeelde bol)
 const CODE = /^[a-z0-9]{24,40}$/;
@@ -1362,6 +1410,12 @@ function openSettings() {
     h('p', { class: 'hint' }, 'Het land krijgt dan een lichte tint en de regio waar jullie waren de volle kleur.'),
     h('div', { class: 'group-h' }, h('h2', {}, 'Landnamen')),
     h('label', { class: 'check', for: 'set-names' }, h('input', { type: 'checkbox', id: 'set-names', checked: state.settings.names !== false, disabled: !ok, onchange: e => setSettings({ names: e.target.checked }) }), 'Toon landnamen op de bol'),
+    h('div', { class: 'group-h' }, h('h2', {}, 'Reizigers')),
+    h('p', {}, 'Jullie twee namen. Daarmee geef je bij een reis aan wie iets regelt en wie iets betaalde.'),
+    h('div', { class: 'fields' }, ...[0, 1].map(i => field(`Naam ${i + 1}`, h('input', { id: `set-name-${i}`, value: (Array.isArray(state.settings.people) && state.settings.people[i]) || '', maxlength: '30', autocomplete: 'off', disabled: !ok, onchange: () => {
+      const v = [0, 1].map(j => $(`set-name-${j}`).value.trim().slice(0, 30));
+      setSettings({ people: v[0] || v[1] ? v : null });
+    } })))),
     h('div', { class: 'group-h' }, h('h2', {}, 'Inpaklijst')),
     h('p', {}, 'Wat altijd mee moet. Elke nieuwe reis begint met deze lijst; bij een reis kun je hem aanvullen.'),
     h('div', { class: 'fields' }, field('Basislijst, één ding per regel', (() => {

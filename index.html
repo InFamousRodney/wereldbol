@@ -285,6 +285,15 @@ img.big { width: 100%; max-height: 62vh; object-fit: contain; border-radius: 10p
 .crow.cost input[type="number"] { flex: 0 0 92px; text-align: right; font-variant-numeric: tabular-nums; }
 .crow .eur { color: var(--ink-soft); }
 .crow .btn { min-height: 40px; }
+.who { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 1.5px dashed var(--rule); background: none; color: var(--ink-soft); font-size: 13px; font-weight: 700; padding: 0; }
+.who.p0 { border: 0; background: var(--ink); color: var(--cream); }
+.who.p1 { border: 0; background: var(--been); color: #fff; }
+.due { flex: none; min-width: 32px; height: 32px; border-radius: 9px; border: 0; background: none; color: var(--ink-soft); font-size: 12px; font-weight: 600; padding: 0 4px; display: grid; place-items: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.due svg { width: 18px; height: 18px; }
+.due.set { background: var(--paper-2); color: var(--ink); padding: 0 8px; }
+.due.late { background: var(--been-soft); color: var(--been); }
+.legend { margin: 4px 0 0; }
+.legend .link { display: block; margin-top: 4px; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; background: none; border: 0; padding: 2px 0; }
 
 /* --- cijfers */
 .figures { display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin-top: 6px; border-top: 1px solid var(--rule); }
