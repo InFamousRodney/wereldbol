@@ -85,7 +85,7 @@ function way(t) {
   if (h) pts.push({ ...h, home: true });
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1], b = pts[i], d = km(a, b);
-    const via = b.home ? t.backVia || guess(a, b) : b.via || (a.home ? guess(a, b) : 'auto');
+    const via = b.home ? t.backVia || (legs.length && pts[0].home ? legs[0].via : guess(a, b)) : b.via || (a.home ? guess(a, b) : 'auto');
     const sp = SPEED[via] || SPEED.auto;
     legs.push({ a, b, via, d, hours: (d * sp[1]) / sp[0] + sp[2], co2: d * sp[1] * (CO2[via] || CO2.auto)(d) });
   }
@@ -405,10 +405,10 @@ function renderSync() {
 }
 function mark(kind) { return h('i', { class: 'mk mk-' + kind }); }
 function tripRow(t) {
-  const todo = todoLine(t), over = tripOver(t);
+  const todo = todoLine(t), over = tripOver(t), cur = onTrip(), under = !!cur && cur.t.id === t.id;
   return h('li', {}, h('button', { class: 'row', type: 'button', onclick: () => showTrip(t) },
     mark(t.status === 'done' ? 'done' : 'plan'),
-    h('span', {}, h('b', {}, t.name || 'Naamloze reis'), h('span', { class: 'sub' }, factLine(t)), todo && h('span', { class: 'sub todo' + (todo.late ? ' late' : '') }, todo.text)),
+    h('span', {}, h('b', {}, t.name || 'Naamloze reis', under && h('span', { class: 'pill now' }, 'Nu onderweg')), h('span', { class: 'sub' }, factLine(t)), todo && h('span', { class: 'sub todo' + (todo.late ? ' late' : '') }, todo.text)),
     h('span', { class: 'when' }, when(t))),
     over && h('div', { class: 'over' }, 'Deze reis is voorbij.', h('button', { class: 'btn', type: 'button', id: 'over-' + t.id, onclick: () => {
       store.saveTrip({ ...structuredClone(t), status: 'done' }, t).catch(saveFailed);
@@ -431,9 +431,9 @@ function renderTrips(view) {
   const on = status.ready ? onTrip() : null;
   if (on) view.append(nowBlock(on));
   const nx0 = nextTrip(), nx = nx0 && on && nx0.t.id === on.t.id ? null : nx0;
-  if (nx) view.append(h('button', { class: 'count', type: 'button', onclick: () => openTrip(nx.t) },
+  if (nx) view.append(h('button', { class: 'count', type: 'button', onclick: () => showTrip(nx.t) },
     h('span', { class: 'v' }, nx.d === 0 ? 'Vandaag' : String(nx.d)),
-    h('span', {}, nx.d === 0 ? 'vertrekken jullie: ' : nx.d === 1 ? 'dag tot ' : 'dagen tot ', h('b', {}, nx.t.name || 'de volgende reis'),
+    h('span', { class: 'what' }, nx.d === 0 ? 'vertrekken jullie: ' : nx.d === 1 ? 'dag tot ' : 'dagen tot ', h('b', {}, nx.t.name || 'de volgende reis'),
       todoLine(nx.t) && h('span', { class: 'todo' + (todoLine(nx.t).late ? ' late' : '') }, todoLine(nx.t).text))));
   view.append(h('div', { class: 'add-row' },
     h('button', { class: 'btn primary', type: 'button', id: 'new-done', disabled: !status.ready, onclick: () => openTrip(null, 'done') }, icon('plus'), 'Gemaakte reis'),
@@ -550,7 +550,7 @@ function closeEditor() {
   ui.editing = null; ui.tap = null; $('tapcard').hidden = true;
   if (ui.sizeBefore) { const back = ui.sizeBefore; ui.sizeBefore = null; setSize(back); }
   showEditor(false); renderView(); syncGlobe();
-  if (ed0 && ed0.fromReader && !ed0.gone && ed0.item.status === 'done') openReader(ed0.item.id);
+  if (ed0 && ed0.fromReader && !ed0.gone && !ed0.deleting) openReader(ed0.item.id);
 }
 function field(label, control, full) {
   control.id ||= uid('f');
@@ -673,7 +673,7 @@ function editorTop(...right) {
 }
 
 // ---------- lezen: een afgeronde reis als verhaal, bewerken is één tik verder
-const showTrip = t => (t.status === 'done' ? openReader(t.id) : openTrip(t));
+const showTrip = t => openReader(t.id);
 function openReader(id) {
   stopPlay();
   ui.reading = id; ui.tab = 'trips';
@@ -685,12 +685,12 @@ function closeReader() { ui.reading = null; showEditor(false); renderView(); syn
 const shortDay = d => d.toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' }).replace('.', '');
 function renderReader(fresh) {
   const t = state.trips.find(x => x.id === ui.reading), ed = $('editor'), top = fresh ? 0 : ed.scrollTop;
-  if (!t) { closeReader(); return toast('Deze reis bestaat niet meer.'); }
+  if (!t) { closeReader(); return; }
   const f = tripFacts(t), w = f.w;
   // datum per plek: begindatum plus de nachten ervoor
   let day = null;
   if (t.start) { const [y, m, d] = t.start.split('-').map(Number); day = new Date(y, m - 1, d); }
-  const totalsLine = [f.dist >= 1 && `${nf.format(Math.round(f.dist))} km`, f.nights && `${f.nights} ${f.nights === 1 ? 'nacht' : 'nachten'}`, f.co2 >= 1 && `ca. ${nf.format(Math.round(f.co2))} kg CO₂ per persoon`, f.cost > 0 && `${eur.format(f.cost)} uitgegeven`].filter(Boolean).join(' · ');
+  const totalsLine = [f.dist >= 1 && `${nf.format(Math.round(f.dist))} km`, f.nights && `${f.nights} ${f.nights === 1 ? 'nacht' : 'nachten'}`, f.co2 >= 1 && `ca. ${nf.format(Math.round(f.co2))} kg CO₂ per persoon`, f.cost > 0 && `${eur.format(f.cost)} ${t.status === 'done' ? 'uitgegeven' : 'begroot'}`].filter(Boolean).join(' · ');
   const body = [];
   let n = 0, any = false;
   w.pts.forEach((s, i) => {
@@ -717,19 +717,46 @@ function renderReader(fresh) {
       story && h('p', { class: 'rd-story' }, story),
       photos.length ? grid : null));
   });
+  // bij een reis die nog komt of nu loopt: wat er nog te doen is, af te vinken zonder het formulier te openen
+  const plan = t.status !== 'done', todos = t.todos || [], lists = [];
+  const tick = (id, on) => { const cur = state.trips.find(x => x.id === t.id); if (!cur) return; const next = structuredClone(cur), row = (next.todos || []).find(x => x.id === id); if (!row) return; row.done = on; store.saveTrip(next, cur).catch(saveFailed); };
+  if (plan) for (const [kind, title] of [['todo', 'Nog regelen'], ['pack', 'Inpakken']]) {
+    const rows = todos.filter(x => x.list === kind), open = rows.filter(x => !x.done).length, late = kind === 'todo' ? rows.filter(x => !x.done && isLate(x.due)).length : 0;
+    if (!rows.length) continue;
+    const p2 = duo();
+    const box = h('details', { class: 'sec', id: 'rd-' + kind }, h('summary', {}, title, h('span', { class: 'cnt' }, open ? `${open} open${late ? ` · ${late} te laat` : ''}` : 'alles klaar')),
+      h('div', {}, ...rows.map(r => h('label', { class: 'check rd-check' + (r.done ? ' done' : ''), for: `rdc-${r.id}` },
+        h('input', { type: 'checkbox', id: `rdc-${r.id}`, checked: r.done, onchange: e => tick(r.id, e.target.checked) }),
+        h('span', { class: 'tx' }, r.text),
+        kind === 'todo' && (r.who === 0 || r.who === 1) ? h('span', { class: 'who p' + r.who }, p2.ini[r.who]) : '',
+        kind === 'todo' && r.due ? h('span', { class: 'due set' + (!r.done && isLate(r.due) ? ' late' : '') }, dueText(r.due)) : ''))));
+    if (kind === 'todo' && open) box.open = true;
+    lists.push(box);
+  }
+  const d2 = plan && t.start && DATE.test(t.start) ? daysUntil(t.start) : null;
+  const soon = d2 == null || d2 < 0 ? '' : d2 === 0 ? ' · vandaag vertrekken jullie' : ` · over ${d2} ${d2 === 1 ? 'dag' : 'dagen'}`;
   ed.replaceChildren(
     h('div', { class: 'ed-top' },
       h('button', { class: 'btn danger', type: 'button', id: 'rd-back', style: 'color:var(--ink)', onclick: closeReader }, icon('back'), 'Terug'),
       h('div', { class: 'ed-acts' },
-        h('button', { class: 'btn', type: 'button', id: 'rd-share', onclick: () => shareTrip(t.id) }, 'Deel'),
+        plan ? '' : h('button', { class: 'btn', type: 'button', id: 'rd-share', onclick: () => shareTrip(t.id) }, 'Deel'),
         h('button', { class: 'btn', type: 'button', id: 'rd-edit', onclick: () => { ui.reading = null; openTrip(t); ui.editing.fromReader = true; } }, 'Bewerk'))),
     h('h2', { class: 'rd-title' }, t.name || 'Naamloze reis'),
-    h('p', { class: 'rd-when' }, when(t) || 'Zonder datum'),
+    h('p', { class: 'rd-when' }, (when(t) || 'Zonder datum') + soon),
+    tripOver(t) ? h('div', { class: 'over' }, 'Deze reis is voorbij.', h('button', { class: 'btn', type: 'button', id: 'rd-over', onclick: () => { store.saveTrip({ ...structuredClone(t), status: 'done' }, t).catch(saveFailed); toast(`${t.name || 'De reis'} staat nu bij Geweest.`); } }, 'Zet op Geweest')) : '',
     totalsLine ? h('p', { class: 'totals' }, totalsLine) : '',
+    ...lists,
     (t.note || '').trim() ? h('p', { class: 'rd-story rd-note' }, t.note.trim()) : '',
     ...body,
     !t.stops.length ? h('p', { class: 'empty' }, 'Deze reis heeft nog geen plekken. Tik op Bewerk om de route toe te voegen.')
-      : !any ? h('p', { class: 'hint rd-tip' }, "Nog geen verhaal of foto's bij deze reis. Tik op Bewerk; het verhaal en de foto's staan daar bij elke plek.") : '');
+      : !any && !plan ? h('p', { class: 'hint rd-tip' }, "Nog geen verhaal of foto's bij deze reis. Tik op Bewerk; het verhaal en de foto's staan daar bij elke plek.") : '',
+    // 5. verwijderen kan vanaf hier, zonder het formulier door te scrollen
+    h('div', { class: 'ed-foot' }, h('button', { class: 'btn danger', type: 'button', id: 'rd-delete', onclick: () => confirmBox('Reis verwijderen?', `${t.name || 'Deze reis'} en de route verdwijnen. Dit kun je niet terugdraaien.`, 'Verwijder reis', () => {
+      for (const x of t.stops) dropPhotos(x.photos);
+      store.deleteTrip(t.id).catch(saveFailed);
+      if (ui.reading === t.id) closeReader();
+      toast('De reis is verwijderd.');
+    }) }, 'Verwijder reis')));
   ed.scrollTop = top;
 }
 
