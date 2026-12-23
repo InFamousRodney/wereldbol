@@ -70,6 +70,10 @@ button { cursor: pointer; }
   pointer-events: none;
 }
 #top > * { pointer-events: auto; }
+#sync-line { margin-top: 3px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#sync-line::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: #7fd1a0; vertical-align: 1px; }
+#sync-line.off::before { background: #e8b04a; }
+.has-sync #layers { top: calc(var(--safe-t) + 94px); }
 .brand { min-width: 0; }
 .brand h1 { font: 400 24px/1 var(--display); margin: 0; letter-spacing: .005em; white-space: nowrap; }
 .brand p { margin: 6px 0 0; font-size: 13px; color: rgba(255, 246, 224, .72); font-variant-numeric: tabular-nums; }
@@ -293,6 +297,7 @@ img.big { width: 100%; max-height: 62vh; object-fit: contain; border-radius: 10p
     <div class="brand">
       <h1>Onze wereldbol</h1>
       <p id="summary">De kaart wordt geladen</p>
+      <p id="sync-line" hidden></p>
     </div>
     <div class="top-actions">
       <button class="ghost" id="play" type="button"></button>

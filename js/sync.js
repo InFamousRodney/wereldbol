@@ -24,12 +24,34 @@ export function syncStore(config, code, onChange) {
   const timer = setTimeout(() => { slow = true; if (!all()) onChange(clean(state), { ready: false, note: 'De gedeelde bol is nog niet opgehaald. Is er verbinding met internet?' }); }, 10000);
   const got = name => { seen[name] = true; if (all()) clearTimeout(timer); emit(); };
   const fail = () => { clearTimeout(timer); dead = true; for (const n of names) seen[n] = true; emit(); };
+  // Stand van de verbinding: komt wat je ziet van de server, en staat er nog iets klaar om te versturen?
+  const api = { sync: { offline: true, pending: false, at: 0, live: false }, onSync: null, onError: null };
+  const meta = {};
+  const track = (name, m) => {
+    meta[name] = { cache: m.fromCache, pending: m.hasPendingWrites };
+    const v = Object.values(meta), offline = v.some(x => x.cache), pending = v.some(x => x.pending);
+    const at = !offline && !pending && all() ? Date.now() : api.sync.at;
+    api.sync = { offline, pending, at, live: api.sync.live || !offline };
+    if (api.onSync) api.onSync();
+  };
+  const watch = { includeMetadataChanges: true };
   for (const name of ['trips', 'wishes'])
-    onSnapshot(col(name), snap => { state[name] = snap.docs.map(d => ({ ...d.data(), id: d.id })); got(name); }, fail);
-  onSnapshot(ref('meta', 'settings'), snap => { state.settings = snap.exists() ? snap.data() : {}; got('settings'); }, fail);
+    onSnapshot(col(name), watch, snap => {
+      // alleen opnieuw tekenen als er echt iets veranderde, niet bij elke bevestiging van de server
+      const changed = !seen[name] || snap.docChanges().length > 0;
+      if (changed) { state[name] = snap.docs.map(d => ({ ...d.data(), id: d.id })); got(name); }
+      track(name, snap.metadata);
+    }, fail);
+  let lastSet = null;
+  onSnapshot(ref('meta', 'settings'), watch, snap => {
+    const data = snap.exists() ? snap.data() : {}, json = JSON.stringify(data);
+    if (!seen.settings || json !== lastSet) { lastSet = json; state.settings = data; got('settings'); }
+    track('settings', snap.metadata);
+  }, fail);
 
   // Schrijven wacht niet op het netwerk: zonder verbinding staat de wijziging lokaal klaar.
-  const fire = p => { p.catch(() => {}); return Promise.resolve(); };
+  // Weigert de server een wijziging (te groot, geen toegang), dan hoort de gebruiker dat.
+  const fire = p => { p.catch(err => { console.error(err); if (api.onError) api.onError(err); }); return Promise.resolve(); };
   const set = (name, item) => { const { id, ...body } = clean(item); return fire(setDoc(ref(name, id), body)); };
   const del = (name, id) => fire(deleteDoc(ref(name, id)));
   const photos = {
@@ -39,7 +61,7 @@ export function syncStore(config, code, onChange) {
     del: id => del('photos', id),
     async clear() { const s = await getDocs(col('photos')); for (const d of s.docs) fire(deleteDoc(d.ref)); },
   };
-  return {
+  return Object.assign(api, {
     mode: 'sync', code, photos,
     saveTrip: t => set('trips', t), deleteTrip: id => del('trips', id),
     saveWish: w => set('wishes', w), deleteWish: id => del('wishes', id),
@@ -63,5 +85,5 @@ export function syncStore(config, code, onChange) {
         try { const b = await localPhotos.get(id); if (b) await photos.put(id, b); } catch {}
       }
     },
-  };
+  });
 }

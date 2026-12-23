@@ -304,9 +304,9 @@ function initGrip() {
 }
 
 let toastT = 0;
-function toast(msg) {
+function toast(msg, ms = 3200) {
   const t = $('toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 3200);
+  clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), ms);
 }
 
 // ---------- lijsten
@@ -321,6 +321,27 @@ function renderTop() {
   play.replaceChildren(icon(ui.play ? 'stop' : 'play'), ui.play ? 'Stop' : 'Speel af');
   const note = $('note');
   note.hidden = !status.note; note.textContent = status.note;
+  renderSync();
+}
+// Eén regel onder de titel: is de bol gedeeld, en is alles aangekomen?
+const bootAt = Date.now();
+function syncLabel() {
+  if (!store || store.mode !== 'sync' || !status.ready) return null;
+  const y = store.sync;
+  if (y.offline) {
+    if (!y.live && navigator.onLine !== false && Date.now() - bootAt < 6000) return ['Verbinden', 'Er wordt verbinding gemaakt met de gedeelde bol.', false];
+    return y.pending ? ['Wacht op verbinding', 'Geen verbinding. Je wijzigingen staan klaar en gaan mee zodra er weer internet is.', true]
+      : ['Geen verbinding', 'Geen verbinding. Je ziet de laatst opgehaalde versie van de gedeelde bol.', true];
+  }
+  if (y.pending) return ['Bezig met bewaren', 'Je wijzigingen worden naar de gedeelde bol gestuurd.', false];
+  const at = new Date(y.at || Date.now()).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' });
+  return [`Gedeeld · bijgewerkt ${at}`, `De gedeelde bol is bijgewerkt om ${at}. Alles van deze telefoon is aangekomen.`, false];
+}
+function renderSync() {
+  const el = $('sync-line'), l = syncLabel();
+  el.hidden = !l; document.documentElement.classList.toggle('has-sync', !!l);
+  if (!l) return;
+  el.textContent = l[0]; el.title = l[1]; el.setAttribute('aria-label', l[1]); el.classList.toggle('off', l[2]);
 }
 function mark(kind) { return h('i', { class: 'mk mk-' + kind }); }
 function tripRow(t) {
@@ -409,6 +430,8 @@ function persist() {
   ed.saved = true;
 }
 function saveFailed() { toast('Bewaren lukte niet. Controleer je verbinding en probeer het opnieuw.'); }
+// De gedeelde bol weigerde een wijziging; die staat dus niet bij de ander en is hier teruggedraaid.
+function syncFailed() { toast('Bewaren op de gedeelde bol lukte niet. Je laatste wijziging is niet bewaard.', 6000); }
 function touch(structural) {
   const ed = ui.editing;
   ed.dirty = true;
@@ -877,22 +900,64 @@ async function unlink() {
   try { localStorage.removeItem(CODE_KEY); } catch {}
   location.reload();
 }
+// Uitnodigen: een link met de bolcode erin, zodat de ander niets hoeft over te typen.
+const inviteUrl = code => location.origin + location.pathname + '#bol=' + code;
+async function invite() {
+  const url = inviteUrl(store.code);
+  if (navigator.share) {
+    try { await navigator.share({ title: 'Onze wereldbol', text: 'Doe mee met onze wereldbol. Open deze link op je telefoon.', url }); return; }
+    catch (err) { if (err && err.name === 'AbortError') return; }
+  }
+  try { await navigator.clipboard.writeText(url); toast('Uitnodigingslink gekopieerd'); }
+  catch { toast('Delen lukte niet. Kopieer de bolcode hieronder.'); }
+}
+// Geopend via een uitnodigingslink: vraag één keer of deze telefoon mee wil doen.
+function checkInvite() {
+  const m = /^#bol=([a-z0-9]{24,40})$/i.exec(location.hash);
+  if (!m) return;
+  const code = m[1].toLowerCase();
+  try { history.replaceState(null, '', location.pathname + location.search); } catch {} // de code hoort niet in de adresbalk te blijven staan
+  if (self.claude && self.claude.use) return;
+  if (store.mode === 'sync' || store.mode === 'sync-fout') {
+    return toast(store.code === code ? 'Deze telefoon doet al mee met deze bol.' : 'Deze telefoon is al gekoppeld aan een andere bol. Ontkoppel eerst bij Instellingen.', 6000);
+  }
+  if (!store.canShare) return;
+  const mine = state.trips.length + state.wishes.length;
+  const joinBtns = quiet => [
+    h('button', { class: 'btn' + (quiet ? '' : ' primary'), type: 'button', id: 'invite-carry', onclick: () => linkTo(code, true) }, mine ? `Koppel en neem mijn ${mine} ${mine === 1 ? 'item' : 'items'} mee` : quiet ? 'Koppel toch in deze browser' : 'Doe mee'),
+    mine ? h('button', { class: 'btn', type: 'button', id: 'invite-plain', onclick: () => linkTo(code, false) }, 'Koppel zonder mijn reizen') : null,
+    h('button', { class: 'btn quiet', type: 'button', onclick: closeModal }, 'Niet nu')];
+  // Op een iPhone heeft de app op het beginscherm eigen opslag: koppelen in Safari geldt daar niet.
+  if ('standalone' in navigator && !navigator.standalone) {
+    return panel('Je bent uitgenodigd',
+      h('p', {}, 'Zet de app eerst op je beginscherm: tik onderin op Deel en kies "Zet op beginscherm". Open hem daarna vanaf het beginscherm.'),
+      h('p', {}, 'Kopieer nu de bolcode en plak hem in de app bij Instellingen, onder Samen gebruiken.'),
+      h('div', { class: 'stack' },
+        h('button', { class: 'btn primary', type: 'button', id: 'invite-copy', onclick: async () => { try { await navigator.clipboard.writeText(code); toast('Bolcode gekopieerd. Zet de app nu op je beginscherm.', 6000); } catch { toast('Kopiëren lukte niet. Vraag de bolcode aan wie je uitnodigde.', 6000); } } }, 'Kopieer bolcode'),
+        ...joinBtns(true)));
+  }
+  panel('Je bent uitgenodigd',
+    h('p', {}, 'Iemand nodigt je uit voor een gedeelde bol. Als je meedoet, zien en wijzigen jullie dezelfde reizen.'),
+    h('div', { class: 'stack' }, ...joinBtns(false)));
+}
 function shareSection() {
   if (self.claude && self.claude.use) return [];
   const head = h('div', { class: 'group-h' }, h('h2', {}, 'Samen gebruiken'));
   if (store.mode === 'sync' || store.mode === 'sync-fout') {
     const code = h('input', { id: 'bol-code', readonly: true, value: store.code, 'aria-label': 'Bolcode' });
     return [head,
-      h('p', {}, 'Deze telefoon is gekoppeld aan een gedeelde bol. Iedereen met deze bolcode ziet en wijzigt dezelfde reizen. Deel de code dus alleen met wie mee mag doen.'),
+      h('p', {}, 'Deze telefoon is gekoppeld aan een gedeelde bol. Iedereen met de uitnodigingslink of de bolcode ziet en wijzigt dezelfde reizen. Deel ze dus alleen met wie mee mag doen.'),
+      h('div', { class: 'stack' }, h('button', { class: 'btn primary', type: 'button', id: 'code-invite', onclick: invite }, 'Nodig iemand uit')),
+      h('p', { class: 'hint' }, 'Bewaar de bolcode ook zelf op een veilige plek. Zonder de code kom je op een nieuwe telefoon niet meer bij jullie reizen.'),
       h('div', { class: 'fields' }, h('div', { class: 'field full' }, h('label', { for: 'bol-code' }, 'Bolcode'), code)),
       h('div', { class: 'stack' },
-        h('button', { class: 'btn primary', type: 'button', id: 'code-copy', onclick: async () => { try { await navigator.clipboard.writeText(store.code); toast('Bolcode gekopieerd'); } catch { code.select(); toast('Kopieer de geselecteerde code'); } } }, 'Kopieer bolcode'),
+        h('button', { class: 'btn', type: 'button', id: 'code-copy', onclick: async () => { try { await navigator.clipboard.writeText(store.code); toast('Bolcode gekopieerd'); } catch { code.select(); toast('Kopieer de geselecteerde code'); } } }, 'Kopieer bolcode'),
         h('button', { class: 'btn danger', type: 'button', id: 'code-unlink', onclick: () => confirmBox('Deze telefoon ontkoppelen?', 'Je houdt een kopie van de reizen op deze telefoon, maar wijzigingen gaan niet meer naar de ander. De gedeelde bol zelf blijft bestaan.', 'Ontkoppel', unlink) }, 'Ontkoppel deze telefoon'))];
   }
   if (!store.canShare) return [head, h('p', { class: 'hint' }, 'Samen gebruiken is nog niet ingesteld voor deze app. Je reizen staan alleen op dit toestel.')];
   const mine = state.trips.length + state.wishes.length;
   const input = h('input', { id: 'join-code', placeholder: 'Plak hier de bolcode', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', 'aria-label': 'Bolcode van de ander' });
-  const join = carry => { const c = input.value.trim().toLowerCase(); if (!CODE.test(c)) return toast('Dit is geen geldige bolcode. Kopieer de hele code uit de Instellingen van de ander.'); linkTo(c, carry); };
+  const join = carry => { const c = input.value.trim().replace(/^.*#bol=/i, '').toLowerCase(); if (!CODE.test(c)) return toast('Dit is geen geldige bolcode. Kopieer de hele code uit de Instellingen van de ander.'); linkTo(c, carry); };
   return [head,
     h('p', {}, 'Houd samen één bol bij op twee telefoons. De reizen staan dan ook online in jullie eigen database, niet meer alleen op dit toestel.'),
     h('div', { class: 'stack' }, h('button', { class: 'btn primary', type: 'button', id: 'share-start', disabled: !status.ready, onclick: () => linkTo(newCode(), true) }, 'Deel deze bol')),
@@ -997,6 +1062,9 @@ async function boot() {
       if (at) globe.flyTo(at.lat, at.lng, 1, 1);
     }
   });
+  if (store.mode === 'sync') { store.onSync = renderSync; store.onError = syncFailed; setTimeout(renderSync, 6100); addEventListener('online', renderSync); addEventListener('offline', renderSync); }
+  renderSync();
+  checkInvite(); addEventListener('hashchange', checkInvite);
   carryOver().catch(() => toast('De reizen van deze telefoon konden niet worden meegenomen.'));
   if ('requestIdleCallback' in self) requestIdleCallback(() => loadCities().catch(() => {})); else setTimeout(() => loadCities().catch(() => {}), 1500);
   // Als losse app op het beginscherm: ook zonder internet te openen.
