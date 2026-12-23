@@ -286,16 +286,18 @@ export function createGlobe(glCanvas, ovCanvas, world, handlers = {}) {
     ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
     // vervoer-icoon halverwege, als de lijn lang genoeg is om het te dragen
     if (!a.via || a.dim || (a.progress ?? 1) < 1 || !VIA_ICONS[a.via]) return;
+    if (!a.focus && cam.zoom < 3) return;
+    const big = !!a.focus, R = big ? 11 : 8.5, K = big ? 0.56 : 0.43;
     const m = Math.floor((n - 1) * 0.38), e = n - 1; // niet precies in het midden: heen en terug overlappen dan niet
     if (hidden(p[m * 3], p[m * 3 + 1], p[m * 3 + 2])) return;
     const s0 = project(p[0], p[1], p[2]), s1 = project(p[e * 3], p[e * 3 + 1], p[e * 3 + 2]);
     if (Math.hypot(s1[0] - s0[0], s1[1] - s0[1]) < 54) return;
     const c = project(p[m * 3], p[m * 3 + 1], p[m * 3 + 2]), q = project(p[m * 3 + 3], p[m * 3 + 4], p[m * 3 + 5]);
     const tint = a.kind === 'plan' ? SAFFRON : CREAM;
-    ctx.beginPath(); ctx.arc(c[0], c[1], 11, 0, 7); ctx.fillStyle = INK; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = tint; ctx.stroke();
+    ctx.beginPath(); ctx.arc(c[0], c[1], R, 0, 7); ctx.fillStyle = INK; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = tint; ctx.stroke();
     ctx.save(); ctx.translate(c[0], c[1]);
     if (a.via === 'vlucht') ctx.rotate(Math.atan2(q[1] - c[1], q[0] - c[0]) + Math.PI / 2);
-    ctx.scale(0.56, 0.56); ctx.translate(-12, -12); ctx.fillStyle = tint;
+    ctx.scale(K, K); ctx.translate(-12, -12); ctx.fillStyle = tint;
     ctx.fill(ICON_PATHS[a.via] || (ICON_PATHS[a.via] = new Path2D(VIA_ICONS[a.via])), 'evenodd');
     ctx.restore();
   }
@@ -313,7 +315,7 @@ export function createGlobe(glCanvas, ovCanvas, world, handlers = {}) {
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     for (const a of data.arcs) strokeArc(a);
     pinHits = [];
-    const boxes = [], labelAll = cam.zoom > 1.7 || data.pins.length <= 14;
+    const boxes = [], marks = [], labelAll = cam.zoom > 1.7 || data.pins.length <= 14;
     ctx.font = '600 12px Figtree, system-ui, sans-serif'; ctx.textBaseline = 'middle';
     const order = [...data.pins].sort((a, b) => (a.sel ? 1 : 0) - (b.sel ? 1 : 0));
     for (const p of order) {
@@ -337,16 +339,23 @@ export function createGlobe(glCanvas, ovCanvas, world, handlers = {}) {
       else if (p.kind === 'plan') { ctx.arc(x, y, r, 0, 7); ctx.fillStyle = INK; ctx.fill(); ctx.lineWidth = 3.4; ctx.strokeStyle = INK; ctx.stroke(); ctx.lineWidth = 2; ctx.strokeStyle = SAFFRON; ctx.stroke(); }
       else { ctx.arc(x, y, r, 0, 7); ctx.fillStyle = CREAM; ctx.fill(); ctx.stroke(); }
       if (p.sel) { ctx.beginPath(); ctx.arc(x, y, r + 5, 0, 7); ctx.lineWidth = 1.5; ctx.strokeStyle = CREAM; ctx.stroke(); }
-      if (p.label && (labelAll || p.sel) && !p.dim) {
-        const w = ctx.measureText(p.label).width, bx0 = x + r + 6, by0 = y - 8;
-        const hit = boxes.some(b => bx0 < b[0] + b[2] && bx0 + w > b[0] && by0 < b[1] + 16 && by0 + 16 > b[1]);
-        if (!hit || p.sel) {
-          boxes.push([bx0, by0, w]);
-          ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(13,27,35,.85)'; ctx.strokeText(p.label, bx0, y + 0.5);
-          ctx.fillStyle = CREAM; ctx.fillText(p.label, bx0, y + 0.5);
-        }
-      }
+      if (p.now) { ctx.beginPath(); ctx.arc(x, y, r + 6.5, 0, 7); ctx.lineWidth = 2.4; ctx.strokeStyle = SAFFRON; ctx.stroke(); }
+      marks.push({ p, x, y, r });
       ctx.globalAlpha = 1;
+    }
+    // naam rechts van de speld; is daar geen plek, dan links, eronder of erboven
+    for (const m of marks) {
+      const { p, x, y, r } = m;
+      if (!p.label || !(labelAll || p.sel || p.now) || (p.dim && !p.now)) continue;
+      const text = p.now ? 'Nu: ' + p.label : p.label, w = ctx.measureText(text).width;
+      const spots = [[x + r + 6, y - 8], [x - r - 6 - w, y - 8], [x - w / 2, y + r + 5], [x - w / 2, y - r - 21]];
+      const free = ([bx, by]) => !boxes.some(b => bx < b[0] + b[2] && bx + w > b[0] && by < b[1] + 16 && by + 16 > b[1])
+        && !marks.some(o => o !== m && bx < o.x + 9 && bx + w > o.x - 9 && by < o.y + 9 && by + 16 > o.y - 9);
+      const spot = spots.find(free) || (p.sel || p.now ? spots[0] : null);
+      if (!spot) continue;
+      boxes.push([spot[0], spot[1], w]);
+      ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(13,27,35,.85)'; ctx.strokeText(text, spot[0], spot[1] + 8.5);
+      ctx.fillStyle = p.now ? SAFFRON : CREAM; ctx.fillText(text, spot[0], spot[1] + 8.5);
     }
     if (showNames) drawNames(boxes);
   }
@@ -356,22 +365,24 @@ export function createGlobe(glCanvas, ovCanvas, world, handlers = {}) {
     for (const h of pinHits) taken.push([h.x - 12, h.y - 12, 24, 24]);
     ctx.font = '700 10px Figtree, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     if ('letterSpacing' in ctx) ctx.letterSpacing = '1.2px';
-    for (const c of named) {
-      const L = c.label, facing = dot(L.v, bz);
+    const mine = c => data.fills.has(c.a);
+    for (const c of [...named.filter(mine), ...named.filter(c => !mine(c))]) {
+      const L = c.label, facing = dot(L.v, bz), own = mine(c);
       if (facing < 0.45 || dot(L.v, eye) < 1) continue;
       const w = L.w || (L.w = ctx.measureText(L.text).width);
-      if (L.size * pxPerRad * facing < w * 0.62) continue;
+      if (L.size * pxPerRad * facing < w * (own ? 0.3 : 0.62)) continue;
       const [x, y] = project(L.v[0], L.v[1], L.v[2]);
       if (x < -w || y < -10 || x > W + w || y > H + 10) continue;
       const box = [x - w / 2 - 3, y - 8, w + 6, 16];
       if (taken.some(b => box[0] < b[0] + b[2] && box[0] + box[2] > b[0] && box[1] < b[1] + b[3] && box[1] + box[3] > b[1])) continue;
       taken.push(box);
-      ctx.fillStyle = 'rgba(13,27,35,.6)'; ctx.fillText(L.text, x, y);
+      ctx.fillStyle = own ? 'rgba(13,27,35,.85)' : 'rgba(13,27,35,.55)'; ctx.fillText(L.text, x, y);
     }
     if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
     ctx.textAlign = 'start';
   }
 
+  let zoomedIn = false;
   const ease = t => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
   function tick(now) {
     frame = 0;
@@ -396,6 +407,8 @@ export function createGlobe(glCanvas, ovCanvas, world, handlers = {}) {
     cam.lat = Math.max(-84, Math.min(84, cam.lat));
     cam.lng = ((cam.lng + 540) % 360) - 180;
     updateCamera(); drawGL(); drawOverlay();
+    const zi = cam.zoom > 1.3;
+    if (zi !== zoomedIn) { zoomedIn = zi; if (handlers.onZoom) handlers.onZoom(zi); }
     if (again) request();
   }
   function request() { if (!frame) frame = requestAnimationFrame(tick); }
@@ -508,6 +521,7 @@ export function createGlobe(glCanvas, ovCanvas, world, handlers = {}) {
     setNames(on) { if (on !== showNames) { showNames = on; request(); } },
     zoomBy(f) { cam.zoom = Math.max(1, Math.min(ZMAX, cam.zoom * f)); spin = false; request(); },
     get zoom() { return cam.zoom; },
+    get center() { return { lat: cam.lat, lng: cam.lng }; },
     // Stilstaand beeld: teken nu en geef beide lagen terug. Kopieer ze meteen, want de WebGL-laag is na dit moment weer leeg.
     snapshot() { updateCamera(); drawGL(); drawOverlay(); return { layers: [glCanvas, ovCanvas], dpr, vp: { ...vp } }; },
     countryAt, redraw: request,

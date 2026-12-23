@@ -61,7 +61,7 @@ const ui = { tab: 'trips', layers: { done: true, plan: true, wish: true }, size:
 
 const isEmpty = () => !state.trips.length && !state.wishes.length;
 const home = () => (state.settings && state.settings.home) || null;
-const regionsOn = () => !!(state.settings && state.settings.regions);
+const regionsOn = () => !state.settings || state.settings.regions !== false;
 const eur = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 const eurCents = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 // hele bedragen zonder centen, de rest met
@@ -227,22 +227,26 @@ function syncGlobe() {
     const r = useReg && regionOf(place);
     if (r && regs.get(r) !== 'done') regs.set(r, kind);
   };
+  const nowAt = status.ready ? onTrip() : null;
   for (const t of trips) {
     const kind = t.status === 'done' ? 'done' : 'plan';
     if (!p && !ui.layers[kind]) continue;
     const focus = (ed && ed.type === 'trip' && ed.item.id === t.id) || (!ed && ui.reading === t.id);
-    const dim = (!!ed || !!ui.reading) && !focus;
+    // een geplande reis die al voorbij is staat gedempt op de bol tot hij op Geweest gezet is
+    const past = !p && !focus && tripOver(t);
+    const dim = ((!!ed || !!ui.reading) && !focus) || past;
+    const here = !p && nowAt && nowAt.t.id === t.id ? nowAt.stop.id : null;
     const w = p ? t._w : way(t);
     let nPts = w.pts.length, partial = -1;
     if (p && t === p.trips[p.ti]) { nPts = p.t >= 1 ? p.si + 1 : p.si; if (p.t < 1 && p.si > 0) partial = p.si - 1; }
     for (let i = 0; i < nPts; i++) {
       const s = w.pts[i];
       if (s.home) continue;
-      pins.push({ kind, fav: !!s.fav, lat: s.lat, lng: s.lng, label: s.name, dim, sel: !!ed && focus && ed.stopId === s.id, ref: { type: 'trip', id: t.id, stopId: s.id } });
-      land(s, kind);
+      pins.push({ kind, fav: !!s.fav, lat: s.lat, lng: s.lng, label: s.name, dim, now: s.id === here, sel: !!ed && focus && ed.stopId === s.id, ref: { type: 'trip', id: t.id, stopId: s.id } });
+      if (!past) land(s, kind);
     }
-    for (let i = 0; i < nPts - 1; i++) { const l = w.legs[i]; arcs.push({ kind, dim, via: l.via, pts: arc(l.a, l.b, l.via) }); }
-    if (partial >= 0) { const l = w.legs[partial]; arcs.push({ kind, via: l.via, pts: arc(l.a, l.b, l.via), progress: p.t }); }
+    for (let i = 0; i < nPts - 1; i++) { const l = w.legs[i]; arcs.push({ kind, dim, focus: focus || !!p, via: l.via, pts: arc(l.a, l.b, l.via) }); }
+    if (partial >= 0) { const l = w.legs[partial]; arcs.push({ kind, focus: true, via: l.via, pts: arc(l.a, l.b, l.via), progress: p.t }); }
   }
   const h0 = home();
   if (h0) { pins.push({ kind: 'home', lat: h0.lat, lng: h0.lng, label: ed || p ? '' : 'Thuis', dim: false, ref: { type: 'home' } }); land(h0, 'done'); }
@@ -288,7 +292,7 @@ function layout() {
   const px = sheetPx();
   document.documentElement.style.setProperty('--sheet-h', px + 'px');
   // bij een volledig paneel blijft de bol waar hij bij half stond
-  const cover = Math.min(px, sheetPx('half')), top = 64;
+  const cover = Math.min(px, sheetPx('half')), top = 104;
   const free = H - cover - top;
   globe && globe.setViewport({ cx: W / 2, cy: top + free / 2, r: Math.max(70, Math.min(W * 0.46, free * 0.47)) });
 }
@@ -1406,7 +1410,11 @@ function onTap(g, country) {
     : [h('button', { class: 'btn', type: 'button', id: 'tap-wish', onclick: () => { done(); if (ui.editing) closeEditor(); openWish({ id: uid('w'), ...place, season: '', note: '' }, true); } }, 'Droom'),
        h('button', { class: 'btn primary', type: 'button', id: 'tap-done', onclick: () => { done(); if (ui.editing) closeEditor(); openTrip(null, 'done'); addStop(place); } }, 'Geweest'),
        h('button', { class: 'btn', type: 'button', id: 'tap-trip', onclick: () => { done(); if (ui.editing) closeEditor(); openTrip(null, 'plan'); addStop(place); } }, 'Plannen')];
+  // staat hier al een reis, laat die dan eerst zien
+  const cc = place.cc, hereTrips = !ui.editing && cc ? state.trips.filter(t => t.stops.some(x => x.cc === cc)).sort((a, b) => (b.start || '').localeCompare(a.start || '')).slice(0, 3) : [];
   card.replaceChildren(
+    hereTrips.length ? h('div', { class: 'here' }, h('span', { class: 'lbl' }, `Jullie reizen in ${countryName(cc) || 'dit land'}`),
+      ...hereTrips.map(t => h('button', { class: 'row', type: 'button', onclick: () => { done(); syncGlobe(); showTrip(t); } }, mark(t.status === 'done' ? 'done' : 'plan'), h('span', {}, h('b', {}, t.name || 'Naamloze reis')), h('span', { class: 'when' }, when(t))))) : '',
     h('div', { class: 't' }, h('b', {}, acts.length ? place.name : 'Hier is zee'), h('span', {}, !acts.length ? 'Tik op land, of zoek een plaats via Gemaakte reis of Reis plannen.' : city ? countryName(place.cc) : country ? 'Eigen plek, de naam kun je straks aanpassen' : 'Geen land gevonden')),
     h('div', { class: 'acts' }, ...acts),
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Sluiten', onclick: () => { done(); syncGlobe(); } }, icon('x')));
@@ -1495,7 +1503,7 @@ function readBackup(text) {
   const set = d.settings && typeof d.settings === 'object' ? d.settings : {};
   return {
     photos,
-    settings: { ...(set.home && typeof set.home === 'object' ? { home: cleanPlace(set.home) } : {}), regions: !!set.regions, names: set.names !== false, ...(arr(set.people).length ? { people: [0, 1].map(i => str(set.people[i], 30).trim()) } : {}), ...(arr(set.pack).length ? { pack: arr(set.pack).slice(0, 300).map(x => str(x, 200).trim()).filter(Boolean) } : {}) },
+    settings: { ...(set.home && typeof set.home === 'object' ? { home: cleanPlace(set.home) } : {}), regions: set.regions !== false, names: set.names !== false, ...(arr(set.people).length ? { people: [0, 1].map(i => str(set.people[i], 30).trim()) } : {}), ...(arr(set.pack).length ? { pack: arr(set.pack).slice(0, 300).map(x => str(x, 200).trim()).filter(Boolean) } : {}) },
     trips: d.trips.slice(0, 2000).map(t => ({ id: uid('t'), name: str(t.name, 120), status: t.status === 'done' ? 'done' : 'plan', start: DATE.test(t.start) ? t.start : '', end: DATE.test(t.end) ? t.end : '', note: str(t.note, 5000),
       home: t.home !== false, ...(isVia(t.backVia) ? { backVia: t.backVia } : {}), ...(str(t.backNote, 80) ? { backNote: str(t.backNote, 80) } : {}), people: Math.round(num(t.people || 2, 1, 20)),
       todos: arr(t.todos).slice(0, 300).map(c => ({ id: uid('c'), list: c.list === 'pack' ? 'pack' : 'todo', text: str(c.text, 200), done: !!c.done, ...(c.who === 0 || c.who === 1 ? { who: c.who } : {}), ...(DATE.test(c.due) ? { due: c.due } : {}) })),
@@ -1715,7 +1723,8 @@ async function boot() {
   layout();
   try {
     world = await (await fetch('data/world.json')).json();
-    globe = createGlobe($('gl'), $('ov'), world, { onTap, onPin, onTouch: () => { if (ui.play) stopPlay(); } });
+    globe = createGlobe($('gl'), $('ov'), world, { onTap, onPin, onTouch: () => { if (ui.play) stopPlay(); }, onZoom: zi => { $('fit').hidden = !zi; } });
+    $('fit').addEventListener('click', () => { const c = globe.center; globe.flyTo(c.lat, c.lng, 1, 700); });
   } catch (err) {
     $('summary').textContent = 'De wereldbol kon niet worden getekend. Herlaad de pagina; werkt het dan nog niet, dan ondersteunt deze browser geen WebGL 2.';
     console.error(err);
