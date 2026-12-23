@@ -356,7 +356,9 @@ function renderTrips(view) {
   const plan = src.trips.filter(t => t.status !== 'done').sort(byDate);
   const done = src.trips.filter(t => t.status === 'done').sort((a, b) => byDate(b, a));
   if (isEmpty()) view.append(h('div', { class: 'banner' }, h('b', {}, 'Jullie bol is nog leeg'), 'Voeg een reis toe die jullie al maakten, plan een nieuwe, of tik op de bol om een plek te prikken.'));
-  const nx = nextTrip();
+  const on = status.ready ? onTrip() : null;
+  if (on) view.append(nowBlock(on));
+  const nx0 = nextTrip(), nx = nx0 && on && nx0.t.id === on.t.id ? null : nx0;
   if (nx) view.append(h('button', { class: 'count', type: 'button', onclick: () => openTrip(nx.t) },
     h('span', { class: 'v' }, nx.d === 0 ? 'Vandaag' : String(nx.d)),
     h('span', {}, nx.d === 0 ? 'vertrekken jullie: ' : nx.d === 1 ? 'dag tot ' : 'dagen tot ', h('b', {}, nx.t.name || 'de volgende reis'))));
@@ -590,7 +592,7 @@ function renderReader(fresh) {
   const body = [];
   let n = 0, any = false;
   w.pts.forEach((s, i) => {
-    if (i > 0) { const l = w.legs[i - 1]; body.push(h('div', { class: 'leg rd-leg' }, `${(VIA.find(v => v[0] === l.via) || VIA[1])[1]} · ${legText(l)}`)); }
+    if (i > 0) { const l = w.legs[i - 1]; const vn = ((l.b.home ? t.backNote : l.b.viaNote) || '').trim(); body.push(h('div', { class: 'leg rd-leg' }, `${(VIA.find(v => v[0] === l.via) || VIA[1])[1]} · ${legText(l)}${vn ? ' · ' + vn : ''}`)); }
     if (s.home) return body.push(h('div', { class: 'rd-home' }, icon('home'), i ? 'Weer thuis' : `Vertrek uit ${s.name}`));
     n++;
     const nights = +s.nights || 0;
@@ -609,6 +611,7 @@ function renderReader(fresh) {
       h('button', { class: 'rd-name', type: 'button', 'aria-label': `${s.name} op de bol tonen`, onclick: () => globe && globe.flyTo(s.lat, s.lng, Math.max(globe.zoom, 3.5)) },
         h('span', { class: 'num' }, String(n)), h('b', {}, s.name), s.fav && icon('star')),
       sub && h('p', { class: 'rd-sub' }, sub),
+      stayBlock(s),
       story && h('p', { class: 'rd-story' }, story),
       photos.length ? grid : null));
   });
@@ -697,7 +700,9 @@ function renderStops() {
       if (l.b.home) item.backVia = e.target.value; else l.b.via = e.target.value;
       const n = way(item).legs[i]; ic.replaceChildren(viaIcon(n.via)); txt.textContent = legText(n); touch();
     } }, VIA.map(([v, t]) => h('option', { value: v, selected: l.via === v }, t)));
-    return h('li', { class: 'leg' }, ic, sel, txt);
+    const note = h('input', { class: 'leg-note', id: `vnote-${key}`, value: (l.b.home ? item.backNote : l.b.viaNote) || '', placeholder: 'Vluchtnummer of vertrektijd', 'aria-label': `Vluchtnummer of vertrektijd van ${l.a.name} naar ${l.b.name}`, autocomplete: 'off', maxlength: '80',
+      oninput: e => { if (l.b.home) item.backNote = e.target.value; else l.b.viaNote = e.target.value; touch(); } });
+    return h('li', { class: 'leg' }, ic, sel, txt, note);
   };
   let n = 0;
   w.pts.forEach((s, pi) => {
@@ -706,7 +711,7 @@ function renderStops() {
     const i = n++;
     const move = d => { const j = i + d; [stops[i], stops[j]] = [stops[j], stops[i]]; touch(true); };
     const open = ed.open.has(s.id), nPh = (s.photos || []).length;
-    const moreLabel = [s.fav && 'Favoriet', s.story && 'verhaal', nPh && `${nPh} ${nPh === 1 ? 'foto' : "foto's"}`].filter(Boolean).join(' · ') || "Verhaal en foto's";
+    const moreLabel = [s.fav && 'Favoriet', (s.stayName || s.stayAddr) && 'verblijf', s.story && 'verhaal', nPh && `${nPh} ${nPh === 1 ? 'foto' : "foto's"}`].filter(Boolean).join(' · ') || "Verblijf, verhaal en foto's";
     list.append(h('li', { class: 'stop' },
       h('span', { class: 'n' }, String(i + 1)),
       h('input', { class: 'name', id: `name-${s.id}`, value: s.name, 'aria-label': `Naam van plek ${i + 1}`, autocomplete: 'off',
@@ -749,7 +754,100 @@ function stopDetails(s) {
     }
     grid.append(h('button', { class: 'ph add', type: 'button', 'aria-label': `Foto's toevoegen bij ${s.name}`, onclick: () => file.click() }, icon('plus'), 'Foto'), file);
   } else grid.append(h('p', { class: 'hint' }, "Foto's bewaren kan in de versie op je beginscherm; daar staan ze op je telefoon zelf."));
-  return h('div', { class: 'details' }, fav, story, grid);
+  const inp = (key, id, ph, extra = {}) => h('input', { id: `${id}-${s.id}`, value: s[key] || '', placeholder: ph, autocomplete: 'off', ...extra, oninput: e => { s[key] = e.target.value; touch(); } });
+  const stay = h('div', { class: 'fields stay-in' },
+    field('Verblijf', inp('stayName', 'stay-name', 'Naam van hotel of huisje', { maxlength: '120' }), true),
+    field('Adres', inp('stayAddr', 'stay-addr', 'Straat, plaats', { maxlength: '200' }), true),
+    field('Reserveringscode', inp('stayCode', 'stay-code', 'Bijvoorbeeld ABC123', { maxlength: '60', autocapitalize: 'characters', spellcheck: 'false' })),
+    field('Link naar boeking', inp('stayLink', 'stay-link', 'https://', { maxlength: '500', type: 'url', inputmode: 'url', autocapitalize: 'none', spellcheck: 'false' })));
+  return h('div', { class: 'details' }, fav, stay, story, grid);
+}
+
+// ---------- verblijf tonen, in de leesweergave en onderweg
+function safeUrl(v) {
+  v = (v || '').trim();
+  if (!v) return '';
+  if (!/^https?:\/\//i.test(v)) v = 'https://' + v;
+  try { const u = new URL(v); return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : ''; } catch { return ''; }
+}
+function stayBlock(s) {
+  const name = (s.stayName || '').trim(), addr = (s.stayAddr || '').trim(), code = (s.stayCode || '').trim(), link = safeUrl(s.stayLink);
+  if (!name && !addr && !code && !link) return null;
+  const ext = (href, text) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text);
+  return h('div', { class: 'stay' },
+    name && h('b', {}, name),
+    addr && h('span', {}, addr),
+    (name || addr) && ext('https://maps.apple.com/?q=' + encodeURIComponent([name, addr || s.name].filter(Boolean).join(', ')), 'Open in Kaarten'),
+    code && h('button', { class: 'link', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(code); toast('Reserveringscode gekopieerd'); } catch { toast(code, 6000); } } }, `Reserveringscode ${code} · kopieer`),
+    link && ext(link, 'Open de boeking'));
+}
+
+// ---------- nu onderweg: waar zijn we vandaag, wat is de volgende stap
+const dayOf = str => { const [y, m, d] = str.split('-').map(Number); return new Date(y, m - 1, d); };
+const VIA_WORD = { vlucht: 'met het vliegtuig', auto: 'met de auto', trein: 'met de trein', bus: 'met de bus', boot: 'met de boot', fiets: 'op de fiets', voet: 'te voet' };
+function onTrip() {
+  const now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  for (const t of state.trips) {
+    if (!t.start || !DATE.test(t.start) || !t.stops.length) continue;
+    const start = dayOf(t.start), nights = t.stops.reduce((a, x) => a + (+x.nights || 0), 0);
+    const len = t.end && DATE.test(t.end) && t.end >= t.start ? Math.round((dayOf(t.end) - start) / DAY) : nights;
+    const d = Math.round((today - start) / DAY);
+    if (d < 0 || d > len) continue;
+    let cur = 0, idx = t.stops.length - 1, left = 0;
+    for (let i = 0; i < t.stops.length; i++) { const n = +t.stops[i].nights || 0; if (d < cur + n) { idx = i; left = cur + n - d; break; } cur += n; }
+    return { t, day: d + 1, days: len + 1, idx, stop: t.stops[idx], left };
+  }
+  return null;
+}
+function nowBlock(on) {
+  const { t, stop, idx, left } = on, w = way(t);
+  const whenWord = left <= 0 ? 'Vandaag' : left === 1 ? 'Morgen' : `Over ${left} dagen`;
+  let next = '';
+  const nx = t.stops[idx + 1], leg = nx ? w.legs.find(l => l.b.id === nx.id) : w.legs.find(l => l.b.home && l.a.id === stop.id);
+  if (leg) next = `${whenWord} ${VIA_WORD[leg.via] || ''} naar ${nx ? nx.name : 'huis'} · ${duration(leg)}${(nx ? nx.viaNote : t.backNote) ? ' · ' + (nx ? nx.viaNote : t.backNote).trim() : ''}`.replace('  ', ' ');
+  else if (!nx) next = 'Dit is de laatste plek van de reis.';
+  const file = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, id: 'now-file', onchange: async e => {
+    const ids = [];
+    for (const f of [...e.target.files].slice(0, 12)) {
+      try { const id = uid('p'); await store.photos.put(id, await shrink(f)); ids.push(id); }
+      catch { toast('Een foto kon niet worden bewaard. Mogelijk is de opslag van je telefoon vol.'); break; }
+    }
+    if (ids.length && saveStop(t.id, stop.id, x => { (x.photos ||= []).push(...ids); })) toast(`${ids.length === 1 ? 'De foto staat' : "De foto's staan"} bij ${stop.name}.`);
+  } });
+  return h('div', { class: 'now', id: 'now' },
+    h('div', { class: 'k' }, `Nu onderweg · dag ${on.day} van ${on.days}`),
+    h('div', { class: 'where' }, stop.name),
+    h('p', {}, [t.name, left > 0 ? `nog ${left} ${left === 1 ? 'nacht' : 'nachten'} hier` : 'laatste dag hier'].filter(Boolean).join(' · ')),
+    stayBlock(stop),
+    next && h('p', { class: 'next' }, next),
+    h('div', { class: 'add-row' },
+      store.photos ? h('button', { class: 'btn', type: 'button', id: 'now-photo', onclick: () => file.click() }, icon('plus'), 'Foto') : null,
+      h('button', { class: 'btn', type: 'button', id: 'now-note', onclick: () => quickNote(t, stop) }, icon('plus'), 'Notitie'),
+      h('button', { class: 'btn', type: 'button', id: 'now-open', onclick: () => showTrip(t) }, 'Open reis')),
+    file);
+}
+// Bewaart een wijziging aan één plek zonder het bewerkscherm te openen.
+function saveStop(tripId, stopId, change) {
+  const cur = state.trips.find(x => x.id === tripId);
+  const next = cur && structuredClone(cur), s = next && next.stops.find(x => x.id === stopId);
+  if (!s) { toast('Deze plek bestaat niet meer.'); return false; }
+  change(s);
+  store.saveTrip(next, cur).catch(saveFailed);
+  return true;
+}
+function quickNote(t, stop) {
+  const ta = h('textarea', { id: 'quick-note', placeholder: 'Wat gebeurde er vandaag?', 'aria-label': `Notitie bij ${stop.name}` });
+  panel(`Notitie bij ${stop.name}`,
+    h('div', { class: 'fields' }, h('div', { class: 'field full' }, ta)),
+    h('p', { class: 'hint' }, 'De notitie komt met de datum van vandaag onder het verhaal van deze plek.'),
+    h('div', { class: 'stack' },
+      h('button', { class: 'btn primary', type: 'button', id: 'quick-save', onclick: () => {
+        const text = ta.value.trim();
+        if (!text) return toast('Typ eerst een notitie.');
+        if (saveStop(t.id, stop.id, x => { x.story = ((x.story || '').trim() ? x.story.trimEnd() + '\n\n' : '') + `${shortDay(new Date())}: ${text}`; })) { closeModal(); toast(`De notitie staat bij ${stop.name}.`); }
+      } }, 'Bewaar'),
+      h('button', { class: 'btn quiet', type: 'button', onclick: closeModal }, 'Annuleer')));
+  ta.focus();
 }
 
 // ---------- foto's
@@ -1042,10 +1140,10 @@ function readBackup(text) {
     photos,
     settings: { ...(set.home && typeof set.home === 'object' ? { home: cleanPlace(set.home) } : {}), regions: !!set.regions, names: set.names !== false },
     trips: d.trips.slice(0, 2000).map(t => ({ id: uid('t'), name: str(t.name, 120), status: t.status === 'done' ? 'done' : 'plan', start: DATE.test(t.start) ? t.start : '', end: DATE.test(t.end) ? t.end : '', note: str(t.note, 5000),
-      home: t.home !== false, ...(isVia(t.backVia) ? { backVia: t.backVia } : {}), people: Math.round(num(t.people || 2, 1, 20)),
+      home: t.home !== false, ...(isVia(t.backVia) ? { backVia: t.backVia } : {}), ...(str(t.backNote, 80) ? { backNote: str(t.backNote, 80) } : {}), people: Math.round(num(t.people || 2, 1, 20)),
       todos: arr(t.todos).slice(0, 300).map(c => ({ id: uid('c'), list: c.list === 'pack' ? 'pack' : 'todo', text: str(c.text, 200), done: !!c.done })),
       costs: arr(t.costs).slice(0, 300).map(c => ({ id: uid('k'), label: str(c.label, 120), amount: num(c.amount, 0, 1e7) })),
-      stops: arr(t.stops).slice(0, 200).map(s => ({ id: uid('s'), ...cleanPlace(s), nights: Math.round(num(s.nights, 0, 365)), ...(isVia(s.via) ? { via: s.via } : {}), note: str(s.note, 2000), story: str(s.story, 5000), fav: !!s.fav, photos: arr(s.photos).filter(x => typeof x === 'string' && photos[x]).slice(0, 50) })) })),
+      stops: arr(t.stops).slice(0, 200).map(s => ({ id: uid('s'), ...cleanPlace(s), nights: Math.round(num(s.nights, 0, 365)), ...(isVia(s.via) ? { via: s.via } : {}), ...Object.fromEntries([['viaNote', 80], ['stayName', 120], ['stayAddr', 200], ['stayCode', 60], ['stayLink', 500]].filter(([k]) => str(s[k], 1)).map(([k, n]) => [k, str(s[k], n)])), note: str(s.note, 2000), story: str(s.story, 5000), fav: !!s.fav, photos: arr(s.photos).filter(x => typeof x === 'string' && photos[x]).slice(0, 50) })) })),
     wishes: d.wishes.slice(0, 2000).map(w => ({ id: uid('w'), ...cleanPlace(w), season: SEASONS.some(s => s[0] === w.season) ? w.season : '', note: str(w.note, 2000) })),
   };
 }
