@@ -413,6 +413,7 @@ function tripRow(t) {
     over && h('div', { class: 'over' }, 'Deze reis is voorbij.', h('button', { class: 'btn', type: 'button', id: 'over-' + t.id, onclick: () => {
       store.saveTrip({ ...structuredClone(t), status: 'done' }, t).catch(saveFailed);
       toast(`${t.name || 'De reis'} staat nu bij Geweest.`);
+      openReader(t.id); // daar staat de uitnodiging om het verhaal en de foto's toe te voegen
     } }, 'Zet op Geweest')));
 }
 const INSTALL_KEY = 'onze-wereldbol.safari';
@@ -691,7 +692,7 @@ function renderReader(fresh) {
   let day = null;
   if (t.start) { const [y, m, d] = t.start.split('-').map(Number); day = new Date(y, m - 1, d); }
   const totalsLine = [f.dist >= 1 && `${nf.format(Math.round(f.dist))} km`, f.nights && `${f.nights} ${f.nights === 1 ? 'nacht' : 'nachten'}`, f.co2 >= 1 && `ca. ${nf.format(Math.round(f.co2))} kg CO₂ per persoon`, f.cost > 0 && `${eur.format(f.cost)} ${t.status === 'done' ? 'uitgegeven' : 'begroot'}`].filter(Boolean).join(' · ');
-  const body = [];
+  const body = [], running = onTrip(), hereId = running && running.t.id === t.id ? running.stop.id : null;
   let n = 0, any = false;
   w.pts.forEach((s, i) => {
     if (i > 0) { const l = w.legs[i - 1]; const vn = ((l.b.home ? t.backNote : l.b.viaNote) || '').trim(); body.push(h('div', { class: 'leg rd-leg' }, `${(VIA.find(v => v[0] === l.via) || VIA[1])[1]} · ${legText(l)}${vn ? ' · ' + vn : ''}`)); }
@@ -709,9 +710,10 @@ function renderReader(fresh) {
       photoURL(id).then(u => { if (u) img.src = u; });
       grid.append(h('button', { class: 'ph', type: 'button', 'aria-label': 'Foto groot bekijken', onclick: () => viewPhoto(s, id, true) }, img));
     }
-    body.push(h('section', { class: 'rd-stop', id: 'rd-' + s.id },
+    const isHere = s.id === hereId;
+    body.push(h('section', { class: 'rd-stop' + (isHere ? ' here' : ''), id: 'rd-' + s.id },
       h('button', { class: 'rd-name', type: 'button', 'aria-label': `${s.name} op de bol tonen`, onclick: () => globe && globe.flyTo(s.lat, s.lng, Math.max(globe.zoom, 3.5)) },
-        h('span', { class: 'num' }, String(n)), h('b', {}, s.name), s.fav && icon('star')),
+        h('span', { class: 'num' }, String(n)), h('b', {}, s.name), s.fav && icon('star'), isHere && h('span', { class: 'pill now' }, 'Vandaag hier')),
       sub && h('p', { class: 'rd-sub' }, sub),
       stayBlock(s),
       story && h('p', { class: 'rd-story' }, story),
@@ -745,11 +747,13 @@ function renderReader(fresh) {
     h('p', { class: 'rd-when' }, (when(t) || 'Zonder datum') + soon),
     tripOver(t) ? h('div', { class: 'over' }, 'Deze reis is voorbij.', h('button', { class: 'btn', type: 'button', id: 'rd-over', onclick: () => { store.saveTrip({ ...structuredClone(t), status: 'done' }, t).catch(saveFailed); toast(`${t.name || 'De reis'} staat nu bij Geweest.`); } }, 'Zet op Geweest')) : '',
     totalsLine ? h('p', { class: 'totals' }, totalsLine) : '',
+    !plan && !any && t.stops.length ? h('div', { class: 'banner', id: 'rd-invite' }, h('b', {}, 'Hoe was het?'), "Voeg per plek een paar foto's en een verhaal toe, nu het nog vers is.",
+      h('div', { class: 'add-row' }, h('button', { class: 'btn primary', type: 'button', id: 'rd-add-story', onclick: () => { ui.reading = null; openTrip(t); ui.editing.fromReader = true; const el = $('stops'); if (el) el.scrollIntoView({ block: 'start' }); } }, "Verhaal en foto's toevoegen"))) : '',
     ...lists,
     (t.note || '').trim() ? h('p', { class: 'rd-story rd-note' }, t.note.trim()) : '',
     ...body,
     !t.stops.length ? h('p', { class: 'empty' }, 'Deze reis heeft nog geen plekken. Tik op Bewerk om de route toe te voegen.')
-      : !any && !plan ? h('p', { class: 'hint rd-tip' }, "Nog geen verhaal of foto's bij deze reis. Tik op Bewerk; het verhaal en de foto's staan daar bij elke plek.") : '',
+      : '',
     // 5. verwijderen kan vanaf hier, zonder het formulier door te scrollen
     h('div', { class: 'ed-foot' }, h('button', { class: 'btn danger', type: 'button', id: 'rd-delete', onclick: () => confirmBox('Reis verwijderen?', `${t.name || 'Deze reis'} en de route verdwijnen. Dit kun je niet terugdraaien.`, 'Verwijder reis', () => {
       for (const x of t.stops) dropPhotos(x.photos);
@@ -758,6 +762,8 @@ function renderReader(fresh) {
       toast('De reis is verwijderd.');
     }) }, 'Verwijder reis')));
   ed.scrollTop = top;
+  // een lopende reis opent bij de plek van vandaag
+  if (fresh && hereId && $('rd-' + hereId)) $('rd-' + hereId).scrollIntoView({ block: 'start' });
 }
 
 // ---------- delen: één afbeelding van de reis, los van de database
@@ -1059,10 +1065,19 @@ function safeUrl(v) {
   if (!/^https?:\/\//i.test(v)) v = 'https://' + v;
   try { const u = new URL(v); return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : ''; } catch { return ''; }
 }
-function stayBlock(s) {
+function stayBlock(s, compact) {
   const name = (s.stayName || '').trim(), addr = (s.stayAddr || '').trim(), code = (s.stayCode || '').trim(), link = safeUrl(s.stayLink);
   if (!name && !addr && !code && !link) return null;
   const ext = (href, text) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text);
+  const copy = async () => { try { await navigator.clipboard.writeText(code); toast('Reserveringscode gekopieerd'); } catch { toast(code, 6000); } };
+  const maps = 'https://maps.apple.com/?q=' + encodeURIComponent([name, addr || s.name].filter(Boolean).join(', '));
+  // onderweg: alles op twee regels, zodat het blok in beeld past
+  if (compact) return h('div', { class: 'stay compact' },
+    (name || addr) && h('span', { class: 'tx' }, name && h('b', {}, name), name && addr ? ' · ' : '', addr),
+    h('div', { class: 'chips' },
+      (name || addr) && ext(maps, 'Kaarten'),
+      code && h('button', { class: 'link', type: 'button', onclick: copy }, `Code ${code}`),
+      link && ext(link, 'Boeking')));
   return h('div', { class: 'stay' },
     name && h('b', {}, name),
     addr && h('span', {}, addr),
@@ -1073,6 +1088,7 @@ function stayBlock(s) {
 
 // ---------- nu onderweg: waar zijn we vandaag, wat is de volgende stap
 const dayOf = str => { const [y, m, d] = str.split('-').map(Number); return new Date(y, m - 1, d); };
+const cap = x => x.charAt(0).toUpperCase() + x.slice(1);
 const VIA_WORD = { vlucht: 'met het vliegtuig', auto: 'met de auto', trein: 'met de trein', bus: 'met de bus', boot: 'met de boot', fiets: 'op de fiets', voet: 'te voet' };
 function onTrip() {
   const now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -1084,8 +1100,9 @@ function onTrip() {
     if (d < 0 || d > len) continue;
     // zijn de nachten op maar loopt de reis volgens de einddatum nog door, dan blijf je op de laatste plek tot die datum
     let cur = 0, idx = t.stops.length - 1, left = Math.max(0, len - d);
-    for (let i = 0; i < t.stops.length; i++) { const n = +t.stops[i].nights || 0; if (d < cur + n) { idx = i; left = cur + n - d; break; } cur += n; }
-    return { t, day: d + 1, days: len + 1, idx, stop: t.stops[idx], left };
+    let arrive = false;
+    for (let i = 0; i < t.stops.length; i++) { const n = +t.stops[i].nights || 0; if (d < cur + n) { idx = i; left = cur + n - d; arrive = d === cur; break; } cur += n; }
+    return { t, day: d + 1, days: len + 1, idx, stop: t.stops[idx], left, arrive };
   }
   return null;
 }
@@ -1096,6 +1113,10 @@ function nowBlock(on) {
   const nx = t.stops[idx + 1], leg = nx ? w.legs.find(l => l.b.id === nx.id) : w.legs.find(l => l.b.home && l.a.id === stop.id);
   if (leg) next = `${whenWord} ${VIA_WORD[leg.via] || ''} naar ${nx ? nx.name : 'huis'} · ${duration(leg)}${(nx ? nx.viaNote : t.backNote) ? ' · ' + (nx ? nx.viaNote : t.backNote).trim() : ''}`.replace('  ', ' ');
   else if (!nx) next = 'Dit is de laatste plek van de reis.';
+  // reisdag: de reis van vandaag hoort bovenaan, met de eigen opmerking (vluchtnummer, vertrektijd)
+  let today = '';
+  const inLeg = on.arrive ? w.legs.find(l => l.b.id === stop.id) : null;
+  if (inLeg) { const note = (stop.viaNote || '').trim(); today = `${cap(VIA_WORD[inLeg.via] || 'Op reis')} van ${inLeg.a.home ? 'huis' : inLeg.a.name} naar ${stop.name} · ${duration(inLeg)}${note ? ' · ' + note : ''}`; }
   const file = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, id: 'now-file', onchange: async e => {
     const ids = [];
     for (const f of [...e.target.files].slice(0, 12)) {
@@ -1108,7 +1129,8 @@ function nowBlock(on) {
     h('div', { class: 'k' }, `Nu onderweg · dag ${on.day} van ${on.days}`),
     h('div', { class: 'where' }, stop.name),
     h('p', {}, [t.name, left > 0 ? `nog ${left} ${left === 1 ? 'nacht' : 'nachten'} hier` : 'laatste dag hier'].filter(Boolean).join(' · ')),
-    stayBlock(stop),
+    today && h('p', { class: 'today', id: 'now-today' }, h('b', {}, 'Vandaag: '), today),
+    stayBlock(stop, true),
     next && h('p', { class: 'next' }, next),
     h('div', { class: 'add-row' },
       store && store.photos ? h('button', { class: 'btn', type: 'button', id: 'now-photo', onclick: () => file.click() }, icon('plus'), 'Foto') : null,
