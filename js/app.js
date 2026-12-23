@@ -27,7 +27,7 @@ const ICONS = {
   up: '<path d="M6 14l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
   down: '<path d="M6 10l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
   x: '<path d="M7 7l10 10M17 7L7 17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
-  gear: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="15" cy="7" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="17" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  gear: '<circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
   star: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" fill="currentColor"/>',
   home: '<path d="M4 11l8-7 8 7M6.5 9.5V20h11V9.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>',
   plus: '<path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
@@ -363,6 +363,16 @@ function renderTrips(view) {
   view.append(h('div', { class: 'add-row' },
     h('button', { class: 'btn primary', type: 'button', id: 'new-done', disabled: !status.ready, onclick: () => openTrip(null, 'done') }, icon('plus'), 'Reis toevoegen'),
     h('button', { class: 'btn', type: 'button', id: 'new-plan', disabled: !status.ready, onclick: () => openTrip(null, 'plan') }, icon('plus'), 'Reis plannen')));
+  // nog niet gedeeld: laat zien dat samen bijhouden kan, zonder dat je Instellingen hoeft te zoeken
+  if (store && store.canShare && status.ready) view.append(h('button', { class: 'btn quiet wide', type: 'button', id: 'share-hint', onclick: () => goSettings('share-start') }, 'Samen bijhouden? Deel deze bol'));
+  if (backupDue()) {
+    const last = backupAt();
+    view.append(h('div', { class: 'banner', id: 'backup-due' }, h('b', {}, 'Tijd voor een back-up'),
+      last ? `De laatste back-up op deze telefoon is van ${dayText(last)}.` : 'Op deze telefoon is nog geen back-up gemaakt.',
+      h('div', { class: 'add-row' },
+        h('button', { class: 'btn', type: 'button', id: 'backup-go', onclick: () => goSettings('backup-save') }, 'Maak een back-up'),
+        h('button', { class: 'btn quiet', type: 'button', id: 'backup-later', onclick: () => { lsSet(BACKUP_KEY + '.later', Date.now()); renderView(); } }, 'Later'))));
+  }
   view.append(h('div', { class: 'group-h' }, h('h2', {}, 'Gepland'), h('span', {}, plan.length ? String(plan.length) : '')));
   view.append(plan.length ? h('ul', { class: 'rows' }, plan.map(t => tripRow(t))) : h('p', { class: 'empty' }, 'Nog niets gepland. Begin een reis of maak er een van een droom.'));
   view.append(h('div', { class: 'group-h' }, h('h2', {}, 'Geweest'), h('span', {}, done.length ? String(done.length) : '')));
@@ -678,6 +688,22 @@ function openWish(wish, isNew) {
   globe.flyTo(item.lat, item.lng, Math.max(globe.zoom, 3.5));
 }
 
+// ---------- back-up onthouden: wanneer is op deze telefoon voor het laatst een back-up bewaard?
+const BACKUP_KEY = 'onze-wereldbol.backup', DAY = 864e5;
+const lsNum = k => { try { return Number(localStorage.getItem(k)) || 0; } catch { return 0; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, String(v)); } catch {} };
+const backupAt = () => lsNum(BACKUP_KEY);
+const dayText = ms => new Date(ms).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric' });
+// Herinner alleen als er iets te verliezen is: na drie maanden, of bij drie reizen zonder ooit een back-up.
+function backupDue() {
+  if (!status.ready || !state.trips.length) return false;
+  const now = Date.now(), last = backupAt();
+  if (now - lsNum(BACKUP_KEY + '.later') < 30 * DAY) return false;
+  return last ? now - last > 90 * DAY : state.trips.length >= 3;
+}
+const backupLine = () => (backupAt() ? `Laatste back-up op deze telefoon: ${dayText(backupAt())}.` : 'Op deze telefoon is nog geen back-up gemaakt.');
+function goSettings(id) { openSettings(); const el = $(id); if (el) el.scrollIntoView({ block: 'center' }); }
+
 // ---------- vensters
 function closeModal() { $('modal').hidden = true; $('modal').replaceChildren(); }
 function panel(title, ...body) {
@@ -940,6 +966,21 @@ function checkInvite() {
     h('p', {}, 'Iemand nodigt je uit voor een gedeelde bol. Als je meedoet, zien en wijzigen jullie dezelfde reizen.'),
     h('div', { class: 'stack' }, ...joinBtns(false)));
 }
+function justShared() {
+  if (!lsNum(CODE_KEY + '.nieuw')) return;
+  try { localStorage.removeItem(CODE_KEY + '.nieuw'); } catch {}
+  if (store.mode !== 'sync') return;
+  const code = h('input', { id: 'new-code', readonly: true, value: store.code, 'aria-label': 'Bolcode' });
+  panel('Jullie bol is gedeeld',
+    h('p', {}, 'Nodig de ander uit met een link. Die hoeft dan niets over te typen.'),
+    h('div', { class: 'stack' }, h('button', { class: 'btn primary', type: 'button', id: 'new-invite', onclick: invite }, 'Nodig iemand uit')),
+    h('div', { class: 'group-h' }, h('h2', {}, 'Bewaar de bolcode')),
+    h('p', {}, 'De bolcode is de enige sleutel tot jullie reizen. Bewaar hem op een veilige plek, bijvoorbeeld in je wachtwoordbeheerder. Zonder de code kom je op een nieuwe telefoon niet meer bij jullie bol.'),
+    h('div', { class: 'fields' }, h('div', { class: 'field full' }, h('label', { for: 'new-code' }, 'Bolcode'), code)),
+    h('div', { class: 'stack' },
+      h('button', { class: 'btn', type: 'button', id: 'new-copy', onclick: async () => { try { await navigator.clipboard.writeText(store.code); toast('Bolcode gekopieerd'); } catch { code.select(); toast('Kopieer de geselecteerde code'); } } }, 'Kopieer bolcode'),
+      h('button', { class: 'btn quiet', type: 'button', onclick: closeModal }, 'Klaar')));
+}
 function shareSection() {
   if (self.claude && self.claude.use) return [];
   const head = h('div', { class: 'group-h' }, h('h2', {}, 'Samen gebruiken'));
@@ -960,7 +1001,7 @@ function shareSection() {
   const join = carry => { const c = input.value.trim().replace(/^.*#bol=/i, '').toLowerCase(); if (!CODE.test(c)) return toast('Dit is geen geldige bolcode. Kopieer de hele code uit de Instellingen van de ander.'); linkTo(c, carry); };
   return [head,
     h('p', {}, 'Houd samen één bol bij op twee telefoons. De reizen staan dan ook online in jullie eigen database, niet meer alleen op dit toestel.'),
-    h('div', { class: 'stack' }, h('button', { class: 'btn primary', type: 'button', id: 'share-start', disabled: !status.ready, onclick: () => linkTo(newCode(), true) }, 'Deel deze bol')),
+    h('div', { class: 'stack' }, h('button', { class: 'btn primary', type: 'button', id: 'share-start', disabled: !status.ready, onclick: () => { lsSet(CODE_KEY + '.nieuw', 1); linkTo(newCode(), true); } }, 'Deel deze bol')),
     h('p', { class: 'hint' }, 'Of doe mee met de bol van een ander:'),
     h('div', { class: 'fields' }, h('div', { class: 'field full' }, input)),
     h('div', { class: 'stack' },
@@ -999,6 +1040,8 @@ function openSettings() {
         document.body.append(a); a.click(); a.remove();
       }
       msg.textContent = 'De back-up is aangeboden om te bewaren.';
+      lsSet(BACKUP_KEY, Date.now()); const bl = $('backup-last'); if (bl) bl.textContent = backupLine();
+      renderView();
     } catch (err) {
       if (err && err.code === 'declined') { msg.textContent = 'Bewaren is afgebroken.'; return; }
       // lukt een bestand niet, dan kan de tekst gekopieerd worden
@@ -1022,6 +1065,7 @@ function openSettings() {
     h('label', { class: 'check', for: 'set-names' }, h('input', { type: 'checkbox', id: 'set-names', checked: state.settings.names !== false, disabled: !ok, onchange: e => setSettings({ names: e.target.checked }) }), 'Toon landnamen op de bol'),
     h('div', { class: 'group-h' }, h('h2', {}, 'Back-up')),
     h('p', {}, store.mode === 'db' ? 'Je reizen staan bij deze pagina in je Claude-account opgeslagen. Met een back-up heb je ze ook als los bestand.' : store.mode === 'sync' ? "Je reizen en foto's staan in jullie gedeelde bol. Met een back-up heb je ze ook als los bestand." : "Je reizen en foto's staan alleen op dit toestel. Bewaar af en toe een back-up, bijvoorbeeld in Bestanden of iCloud."),
+    h('p', { class: 'hint', id: 'backup-last' }, backupLine()),
     h('div', { class: 'stack' }, save,
       h('button', { class: 'btn', type: 'button', id: 'backup-load', disabled: !ok, onclick: () => file.click() }, 'Zet een back-up terug'), file),
     msg, h('div', { class: 'stack' }, document.createElement('claude-share')));
@@ -1063,8 +1107,9 @@ async function boot() {
     }
   });
   if (store.mode === 'sync') { store.onSync = renderSync; store.onError = syncFailed; setTimeout(renderSync, 6100); addEventListener('online', renderSync); addEventListener('offline', renderSync); }
-  renderSync();
+  renderView(); // nu de opslag bekend is: toon wat van de opslagsoort afhangt
   checkInvite(); addEventListener('hashchange', checkInvite);
+  justShared();
   carryOver().catch(() => toast('De reizen van deze telefoon konden niet worden meegenomen.'));
   if ('requestIdleCallback' in self) requestIdleCallback(() => loadCities().catch(() => {})); else setTimeout(() => loadCities().catch(() => {}), 1500);
   // Als losse app op het beginscherm: ook zonder internet te openen.
