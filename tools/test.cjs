@@ -1,0 +1,47 @@
+const { chromium } = require('playwright');
+const OUT = '/tmp/claude-0/s/240784263506/scratchpad/';
+(async () => {
+  const b = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+  const p = await ctx.newPage();
+  const errs = [];
+  p.on('pageerror', e => errs.push('PAGEERR ' + e.message));
+  p.on('console', m => { if (m.type() === 'error') errs.push('CONSOLE ' + m.text()); });
+  await p.goto('http://localhost:8765/index.html');
+  await p.waitForTimeout(2500);
+  await p.screenshot({ path: OUT + '1-start.png' });
+  await p.mouse.move(195,300); await p.mouse.down(); await p.mouse.move(195,520,{steps:8}); await p.mouse.move(380,520,{steps:8}); await p.mouse.up(); await p.waitForTimeout(900);
+  await p.screenshot({ path: OUT + '1b-north.png' });
+  // nieuwe reis
+  await p.click('#new-done');
+  await p.fill('#trip-name', 'Rondje Andalusië');
+  await p.click('#add-stop'); await p.fill('#place-search', 'tilb'); await p.waitForTimeout(1200);
+  await p.click('.results li:first-child button');
+  await p.click('#add-stop'); await p.fill('#place-search', 'sevil'); await p.waitForTimeout(300);
+  await p.click('.results li:first-child button');
+  await p.click('#add-stop'); await p.fill('#place-search', 'granada'); await p.waitForTimeout(300);
+  await p.click('.results li:first-child button');
+  await p.fill('#trip-start', '2024-09-03'); await p.fill('#trip-end', '2024-09-12');
+  await p.waitForTimeout(1800);
+  await p.screenshot({ path: OUT + '2-editor.png' });
+  await p.evaluate(() => document.getElementById('editor').scrollTop = 330); await p.waitForTimeout(200);
+  await p.screenshot({ path: OUT + '2b-stops.png' });
+  await p.click('#ed-back'); await p.waitForTimeout(1200);
+  await p.screenshot({ path: OUT + '3-list.png' });
+  // tik op de bol
+  await p.touchscreen.tap(250, 230); await p.waitForTimeout(500);
+  await p.screenshot({ path: OUT + '4-tap.png' });
+  const tapText = await p.textContent('#tapcard');
+  await p.click('#tap-wish'); await p.waitForTimeout(1500);
+  await p.screenshot({ path: OUT + '5-wish.png' });
+  await p.click('#ed-back');
+  await p.click('[data-tab=stats]'); await p.waitForTimeout(300);
+  await p.screenshot({ path: OUT + '6-stats.png' });
+  await p.click('#play'); await p.waitForTimeout(2600);
+  await p.screenshot({ path: OUT + '7-play.png' });
+  await p.waitForTimeout(6000);
+  const saved = await p.evaluate(() => localStorage.getItem('onze-wereldbol.v1'));
+  console.log('tap:', tapText, '\nsaved:', saved && saved.slice(0, 400));
+  console.log(errs.join('\n') || 'geen fouten');
+  await b.close();
+})();

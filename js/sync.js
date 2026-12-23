@@ -1,0 +1,67 @@
+// Gedeelde opslag via Firestore: twee telefoons met dezelfde bolcode zien dezelfde bol.
+// Werkt ook zonder internet; wijzigingen gaan mee zodra er weer verbinding is.
+import { initializeApp } from '../vendor/firebase-app.js';
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, connectFirestoreEmulator,
+  collection, doc, onSnapshot, setDoc, deleteDoc, getDoc, getDocs } from '../vendor/firebase-firestore.js';
+
+const clean = o => JSON.parse(JSON.stringify(o));
+const toB64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result.split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
+function fromB64(b64) { const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type: 'image/jpeg' }); }
+
+export function syncStore(config, code, onChange) {
+  const { emulator, ...options } = config;
+  const app = initializeApp(options);
+  let db;
+  try { db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }); }
+  catch { db = initializeFirestore(app, {}); } // zonder schijfopslag werkt het alleen met verbinding
+  if (emulator) connectFirestoreEmulator(db, emulator[0], emulator[1]);
+  const col = name => collection(db, 'bollen', code, name), ref = (name, id) => doc(db, 'bollen', code, name, id);
+
+  const state = { trips: [], wishes: [], settings: {} }, names = ['trips', 'wishes', 'settings'], seen = {};
+  let dead = false, slow = false;
+  const all = () => names.every(n => seen[n]);
+  const emit = () => { if (all()) onChange(clean(state), { ready: !dead, note: dead ? 'De gedeelde bol is niet bereikbaar. Controleer de bolcode bij Instellingen.' : '' }); };
+  const timer = setTimeout(() => { slow = true; if (!all()) onChange(clean(state), { ready: false, note: 'De gedeelde bol is nog niet opgehaald. Is er verbinding met internet?' }); }, 10000);
+  const got = name => { seen[name] = true; if (all()) clearTimeout(timer); emit(); };
+  const fail = () => { clearTimeout(timer); dead = true; for (const n of names) seen[n] = true; emit(); };
+  for (const name of ['trips', 'wishes'])
+    onSnapshot(col(name), snap => { state[name] = snap.docs.map(d => ({ ...d.data(), id: d.id })); got(name); }, fail);
+  onSnapshot(ref('meta', 'settings'), snap => { state.settings = snap.exists() ? snap.data() : {}; got('settings'); }, fail);
+
+  // Schrijven wacht niet op het netwerk: zonder verbinding staat de wijziging lokaal klaar.
+  const fire = p => { p.catch(() => {}); return Promise.resolve(); };
+  const set = (name, item) => { const { id, ...body } = clean(item); return fire(setDoc(ref(name, id), body)); };
+  const del = (name, id) => fire(deleteDoc(ref(name, id)));
+  const photos = {
+    max: 1280, // kleiner dan lokaal: een foto moet in één document van 1 MB passen
+    async put(id, blob) { if (blob.size > 700000) throw new Error('te groot'); return fire(setDoc(ref('photos', id), { data: await toB64(blob) })); },
+    async get(id) { const s = await getDoc(ref('photos', id)); return s.exists() ? fromB64(s.data().data) : null; },
+    del: id => del('photos', id),
+    async clear() { const s = await getDocs(col('photos')); for (const d of s.docs) fire(deleteDoc(d.ref)); },
+  };
+  return {
+    mode: 'sync', code, photos,
+    saveTrip: t => set('trips', t), deleteTrip: id => del('trips', id),
+    saveWish: w => set('wishes', w), deleteWish: id => del('wishes', id),
+    saveSettings: s => fire(setDoc(ref('meta', 'settings'), clean(s))),
+    async replaceAll(s) {
+      for (const t of state.trips) del('trips', t.id);
+      for (const w of state.wishes) del('wishes', w.id);
+      for (const t of s.trips || []) set('trips', t);
+      for (const w of s.wishes || []) set('wishes', w);
+      fire(setDoc(ref('meta', 'settings'), clean(s.settings || {})));
+    },
+    // Zet wat op deze telefoon stond erbij, zonder iets van de gedeelde bol te overschrijven.
+    async addAll(s, localPhotos) {
+      for (const t of s.trips || []) set('trips', t);
+      for (const w of s.wishes || []) set('wishes', w);
+      if (s.settings && Object.keys(s.settings).length) {
+        const cur = await getDoc(ref('meta', 'settings')).catch(() => null);
+        if (cur && !cur.exists()) fire(setDoc(ref('meta', 'settings'), clean(s.settings)));
+      }
+      if (localPhotos) for (const t of s.trips || []) for (const st of t.stops || []) for (const id of st.photos || []) {
+        try { const b = await localPhotos.get(id); if (b) await photos.put(id, b); } catch {}
+      }
+    },
+  };
+}

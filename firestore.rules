@@ -1,0 +1,10 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Een bol is alleen te bereiken voor wie de volledige bolcode kent.
+    // Er is geen regel voor de lijst van bollen, dus codes zijn niet op te vragen.
+    match /bollen/{code}/{lijst}/{item} {
+      allow read, write: if code.size() >= 24 && lijst in ['trips', 'wishes', 'meta', 'photos'];
+    }
+  }
+}
