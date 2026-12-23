@@ -197,6 +197,15 @@ function regionOf(p) {
     }
     if (found) break;
   }
+  // Kustplaatsen vallen soms net buiten de vereenvoudigde grens: neem dan de dichtstbijzijnde regio van hetzelfde land.
+  if (!found && p.cc) {
+    let best = 0.35, k = Math.cos((p.lat * Math.PI) / 180);
+    for (const r of regions) {
+      const b = r.bbox;
+      if (r.c !== p.cc || p.lng < b[0] - 0.4 || p.lng > b[2] + 0.4 || p.lat < b[1] - 0.4 || p.lat > b[3] + 0.4) continue;
+      for (const poly of r.polys) for (const [x, y] of poly[0]) { const d = Math.hypot((x - p.lng) * k, y - p.lat); if (d < best) { best = d; found = r; } }
+    }
+  }
   regionCache.set(key, found);
   return found;
 }
