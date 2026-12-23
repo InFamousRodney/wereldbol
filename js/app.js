@@ -769,11 +769,11 @@ function openTrip(trip, statusNew) {
     ...[['plan', 'Gepland'], ['done', 'Geweest']].map(([v, l]) => h('button', { type: 'button', id: 'st-' + v, 'aria-pressed': String(item.status === v), onclick: e => {
       item.status = v;
       for (const b of e.currentTarget.parentElement.children) b.setAttribute('aria-pressed', String(b === e.currentTarget));
-      touch();
+      touch(true);
     } }, mark(v), l)));
   const name = h('input', { class: 'title-in', id: 'trip-name', placeholder: namePlaceholder(item), maxlength: '120', value: item.name, 'aria-label': 'Naam van de reis', autocomplete: 'off', oninput: e => { item.name = e.target.value; touch(); } });
-  const start = h('input', { type: 'date', id: 'trip-start', value: item.start, onchange: e => { item.start = e.target.value; touch(); } });
-  const end = h('input', { type: 'date', id: 'trip-end', value: item.end, onchange: e => { item.end = e.target.value; touch(); } });
+  const start = h('input', { type: 'date', id: 'trip-start', value: item.start, onchange: e => { item.start = e.target.value; touch(true); stopDates(true); } });
+  const end = h('input', { type: 'date', id: 'trip-end', value: item.end, onchange: e => { item.end = e.target.value; ui.editing.autoEnd = false; touch(); } });
   const note = h('textarea', { id: 'trip-note', placeholder: 'Tips, adressen, wat je niet wilt vergeten', oninput: e => { item.note = e.target.value; touch(); } });
   note.value = item.note || '';
   const section = (id, title, ...body) => h('details', { class: 'sec', id }, h('summary', {}, title, h('span', { class: 'cnt', id: id + '-cnt' })), ...body);
@@ -844,8 +844,14 @@ function renderStops() {
     if (s.home) return list.append(h('li', { class: 'stop home' }, h('span', { class: 'n' }, icon('home')), h('span', { class: 'name-fixed' }, 'Thuis'), h('span', { class: 'sub' }, s.name)));
     const i = n++;
     const move = d => { const j = i + d; [stops[i], stops[j]] = [stops[j], stops[i]]; touch(true); };
-    const open = ed.open.has(s.id), nPh = (s.photos || []).length;
-    const moreLabel = [s.fav && 'Favoriet', (s.stayName || s.stayAddr) && 'verblijf', s.story && 'verhaal', nPh && `${nPh} ${nPh === 1 ? 'foto' : "foto's"}`].filter(Boolean).join(' · ') || "Verblijf, verhaal en foto's";
+    // verhaal en foto's horen bij een reis die bezig of voorbij is; bij plannen staan ze achter de uitklapper
+    const live = item.status === 'done' || (DATE.test(item.start || '') && daysUntil(item.start) <= 0);
+    const open = ed.open.has(s.id), nPh = (s.photos || []).length, hasStay = !!(s.stayName || s.stayAddr || s.stayCode || s.stayLink);
+    const moreLabel = live ? (hasStay ? `Verblijf: ${s.stayName || s.stayAddr || 'ingevuld'}` : 'Verblijf en boeking')
+      : [hasStay && 'verblijf', s.story && 'verhaal', nPh && `${nPh} ${nPh === 1 ? 'foto' : "foto's"}`].filter(Boolean).join(' · ') || "Verblijf, verhaal en foto's";
+    const nights = h('input', { type: 'number', id: `nights-${s.id}`, min: '0', max: '365', inputmode: 'numeric', value: String(s.nights ?? 0), 'aria-label': `Nachten in ${s.name}`, oninput: e => { s.nights = Math.max(0, Math.min(365, Math.round(+e.target.value || 0))); touch(); stopDates(true); } });
+    const step = d => { s.nights = Math.max(0, Math.min(365, (+s.nights || 0) + d)); nights.value = String(s.nights); touch(); stopDates(true); };
+    const fav = h('button', { class: 'fav-s', type: 'button', id: `fav-${s.id}`, 'aria-pressed': String(!!s.fav), 'aria-label': `${s.name} is een favoriete plek`, title: 'Favoriete plek', onclick: () => { s.fav = !s.fav; fav.setAttribute('aria-pressed', String(s.fav)); touch(); } }, icon('star'));
     list.append(h('li', { class: 'stop' },
       h('span', { class: 'n' }, String(i + 1)),
       h('input', { class: 'name', id: `name-${s.id}`, value: s.name, 'aria-label': `Naam van plek ${i + 1}`, autocomplete: 'off',
@@ -858,43 +864,69 @@ function renderStops() {
           const go = () => { dropPhotos(s.photos); stops.splice(stops.indexOf(s), 1); touch(true); };
           if ((s.story || '').trim() || (s.photos || []).length) confirmBox(`${s.name} verwijderen?`, "Het verhaal en de foto's bij deze plek verdwijnen ook. Dit kun je niet terugdraaien.", 'Verwijder plek', go); else go();
         } }, icon('x'))),
-      h('div', { class: 'meta' },
-        [countryName(s.cc) || 'Onbekend land', (regionOf(s) || {}).n].filter(Boolean).join(' · '), h('span', { class: 'sp' }),
-        h('input', { type: 'number', id: `nights-${s.id}`, min: '0', max: '365', inputmode: 'numeric', value: String(s.nights ?? 0), 'aria-label': `Nachten in ${s.name}`, oninput: e => { s.nights = Math.max(0, Math.min(365, Math.round(+e.target.value || 0))); touch(); } }),
-        'nachten'),
+      h('div', { class: 'meta' }, [countryName(s.cc) || 'Onbekend land', (regionOf(s) || {}).n].filter(Boolean).join(' · '), h('span', { class: 'dates', id: `dates-${s.id}` })),
+      h('div', { class: 'stay-row' },
+        h('div', { class: 'stepper' },
+          h('button', { type: 'button', 'aria-label': `Een nacht minder in ${s.name}`, onclick: () => step(-1) }, '−'),
+          nights,
+          h('button', { type: 'button', 'aria-label': `Een nacht meer in ${s.name}`, onclick: () => step(1) }, '+')),
+        h('span', { class: 'nl' }, 'nachten'),
+        fav),
+      live && h('div', { class: 'inline' }, storyBox(s), photoGrid(s)),
       h('div', { class: 'more' },
-        h('button', { class: 'more-btn', type: 'button', id: `more-${s.id}`, 'aria-expanded': String(open), onclick: () => { open ? ed.open.delete(s.id) : ed.open.add(s.id); renderStops(); } }, s.fav && icon('star'), moreLabel, icon(open ? 'up' : 'down')),
-        open && stopDetails(s))));
+        h('button', { class: 'more-btn', type: 'button', id: `more-${s.id}`, 'aria-expanded': String(open), onclick: () => { open ? ed.open.delete(s.id) : ed.open.add(s.id); renderStops(); } }, moreLabel, icon(open ? 'up' : 'down')),
+        open && stopDetails(s, !live))));
   });
+  stopDates(false);
   updateTotals();
 }
-function stopDetails(s) {
+// Datum per plek: begindatum plus de nachten ervoor. Met fill ook de einddatum, zolang je die niet zelf koos.
+function stopDates(fill) {
+  const ed = ui.editing, it = ed.item;
+  let day = DATE.test(it.start || '') ? dayOf(it.start) : null;
+  for (const s of it.stops) {
+    const el = $('dates-' + s.id), n = +s.nights || 0;
+    let txt = '';
+    if (day) { const a = new Date(day); day.setDate(day.getDate() + n); txt = n ? `${shortDay(a)} – ${shortDay(day)}` : shortDay(a); }
+    if (el) el.textContent = txt;
+  }
+  if (fill && day && it.stops.length && (!it.end || ed.autoEnd)) {
+    const e = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
+    if (it.end !== e) { it.end = e; const el = $('trip-end'); if (el) el.value = e; }
+    ed.autoEnd = true;
+  }
+}
+function storyBox(s) {
   const story = h('textarea', { id: `story-${s.id}`, placeholder: 'Wat deden jullie hier? Wat moet je onthouden?', 'aria-label': `Verhaal bij ${s.name}`, oninput: e => { s.story = e.target.value; touch(); } });
   story.value = s.story || '';
-  const fav = h('button', { class: 'btn quiet fav', type: 'button', id: `fav-${s.id}`, 'aria-pressed': String(!!s.fav), onclick: () => { s.fav = !s.fav; fav.setAttribute('aria-pressed', String(s.fav)); touch(); } }, icon('star'), 'Favoriete plek');
+  return story;
+}
+function photoGrid(s) {
   const grid = h('div', { class: 'photos' });
-  if (store.photos) {
-    const file = h('input', { type: 'file', id: `file-${s.id}`, accept: 'image/*', multiple: true, hidden: true, onchange: async e => {
-      for (const f of [...e.target.files].slice(0, 12)) {
-        try { const id = uid('p'); await store.photos.put(id, await shrink(f)); (s.photos ||= []).push(id); }
-        catch { toast('Een foto kon niet worden bewaard. Mogelijk is de opslag van je telefoon vol.'); break; }
-      }
-      touch(true);
-    } });
-    for (const id of s.photos || []) {
-      const img = h('img', { alt: `Foto bij ${s.name}`, loading: 'lazy' });
-      photoURL(id).then(u => { if (u) img.src = u; });
-      grid.append(h('button', { class: 'ph', type: 'button', 'aria-label': 'Foto bekijken', onclick: () => viewPhoto(s, id) }, img));
+  if (!store.photos) { grid.append(h('p', { class: 'hint' }, "Foto's bewaren kan in de versie op je beginscherm; daar staan ze op je telefoon zelf.")); return grid; }
+  const file = h('input', { type: 'file', id: `file-${s.id}`, accept: 'image/*', multiple: true, hidden: true, onchange: async e => {
+    for (const f of [...e.target.files].slice(0, 12)) {
+      try { const id = uid('p'); await store.photos.put(id, await shrink(f)); (s.photos ||= []).push(id); }
+      catch { toast('Een foto kon niet worden bewaard. Mogelijk is de opslag van je telefoon vol.'); break; }
     }
-    grid.append(h('button', { class: 'ph add', type: 'button', 'aria-label': `Foto's toevoegen bij ${s.name}`, onclick: () => file.click() }, icon('plus'), 'Foto'), file);
-  } else grid.append(h('p', { class: 'hint' }, "Foto's bewaren kan in de versie op je beginscherm; daar staan ze op je telefoon zelf."));
+    touch(true);
+  } });
+  for (const id of s.photos || []) {
+    const img = h('img', { alt: `Foto bij ${s.name}`, loading: 'lazy' });
+    photoURL(id).then(u => { if (u) img.src = u; });
+    grid.append(h('button', { class: 'ph', type: 'button', 'aria-label': 'Foto bekijken', onclick: () => viewPhoto(s, id) }, img));
+  }
+  grid.append(h('button', { class: 'ph add', type: 'button', 'aria-label': `Foto's toevoegen bij ${s.name}`, onclick: () => file.click() }, icon('plus'), "Foto's"), file);
+  return grid;
+}
+function stopDetails(s, withStory) {
   const inp = (key, id, ph, extra = {}) => h('input', { id: `${id}-${s.id}`, value: s[key] || '', placeholder: ph, autocomplete: 'off', ...extra, oninput: e => { s[key] = e.target.value; touch(); } });
   const stay = h('div', { class: 'fields stay-in' },
     field('Verblijf', inp('stayName', 'stay-name', 'Naam van hotel of huisje', { maxlength: '120' }), true),
     field('Adres', inp('stayAddr', 'stay-addr', 'Straat, plaats', { maxlength: '200' }), true),
     field('Reserveringscode', inp('stayCode', 'stay-code', 'Bijvoorbeeld ABC123', { maxlength: '60', autocapitalize: 'characters', spellcheck: 'false' })),
     field('Link naar boeking', inp('stayLink', 'stay-link', 'https://', { maxlength: '500', type: 'url', inputmode: 'url', autocapitalize: 'none', spellcheck: 'false' })));
-  return h('div', { class: 'details' }, fav, stay, story, grid);
+  return h('div', { class: 'details' }, stay, withStory && storyBox(s), withStory && photoGrid(s));
 }
 
 // ---------- verblijf tonen, in de leesweergave en onderweg

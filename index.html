@@ -252,6 +252,19 @@ a.btn { text-decoration: none; }
 .over { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 10px; padding: 8px 8px 8px 14px; border-radius: 12px; background: var(--plan-soft); color: var(--plan-ink); font-size: 14px; }
 .over .btn { min-height: 38px; padding: 6px 12px; font-size: 14px; flex: none; }
 .rows .year { padding: 12px 0 2px; font-size: 12px; font-weight: 700; letter-spacing: .06em; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.stop .stay-row { grid-column: 2 / -1; display: flex; align-items: center; gap: 8px; font-size: 14px; margin-top: 2px; }
+.stepper { display: inline-flex; align-items: center; border: 1.5px solid var(--rule); border-radius: 10px; background: #fffdf6; overflow: hidden; flex: none; }
+.stepper button { width: 40px; height: 40px; border: 0; background: none; color: var(--ink); font-size: 20px; line-height: 1; padding: 0; }
+.stop .stepper input { width: 44px; min-height: 40px; border: 0; border-radius: 0; background: none; padding: 0; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; -moz-appearance: textfield; }
+.stepper input::-webkit-outer-spin-button, .stepper input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.stay-row .nl { font-weight: 600; }
+.stop .meta .dates { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.stay-row .fav-s { margin-left: auto; }
+.fav-s { flex: none; width: 40px; height: 40px; border-radius: 10px; border: 1.5px solid var(--rule); background: none; color: var(--ink-soft); display: grid; place-items: center; padding: 0; }
+.fav-s svg { width: 18px; height: 18px; }
+.fav-s[aria-pressed="true"] { background: var(--been-soft); border-color: var(--been); color: var(--been); }
+.stop .inline { grid-column: 2 / -1; display: flex; flex-direction: column; gap: 8px; margin-top: 6px; min-width: 0; }
+.stop .inline textarea { width: 100%; min-height: 64px; border: 1.5px solid var(--rule); border-radius: 10px; background: #fffdf6; padding: 8px 10px; resize: vertical; }
 .ed-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 22px; flex-wrap: wrap; }
 .hint { font-size: 13px; color: var(--ink-soft); margin: 8px 0 0; }
 .totals { font-size: 13px; color: var(--ink-soft); margin: 10px 0 0; font-variant-numeric: tabular-nums; }
