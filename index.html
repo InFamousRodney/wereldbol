@@ -274,6 +274,12 @@ a.btn { text-decoration: none; }
 .field-err { margin: 8px 0 0; padding: 8px 12px; border-radius: 10px; background: var(--been-soft); color: var(--been); font-size: 14px; font-weight: 600; }
 #draft-need { margin: 6px 0 0; }
 .sec[hidden] { display: none; }
+.results-h { padding: 10px 2px 2px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-soft); }
+.results-h + li button { border-top: 0; }
+.crow-head { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-soft); }
+.crow-head .c1 { flex: 1; }
+.crow-head .c2 { flex: 0 0 110px; text-align: right; padding-right: 4px; }
+.crow-head .c3 { flex: 0 0 84px; padding-left: 6px; }
 .ed-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 22px; flex-wrap: wrap; }
 .hint { font-size: 13px; color: var(--ink-soft); margin: 8px 0 0; }
 .totals { font-size: 13px; color: var(--ink-soft); margin: 10px 0 0; font-variant-numeric: tabular-nums; }
@@ -366,6 +372,18 @@ img.big { width: 100%; max-height: 62vh; object-fit: contain; border-radius: 10p
   #caption { left: 432px; bottom: 0; }
 }
 @media (prefers-reduced-motion: reduce) { #sheet { transition: none; } }
+/* Tikvlakken: zichtbaar iets groter, en met een onzichtbare rand tot ongeveer 44 pixels. */
+.icon-btn, .who, .due, .fav-s { position: relative; }
+.icon-btn::after, .who::after, .due::after { content: ""; position: absolute; inset: -4px; }
+.who { width: 36px; height: 36px; }
+.due { min-width: 36px; height: 36px; }
+.stop .tools { gap: 4px; }
+.stop .tools .icon-btn::after { inset: -4px -2px; }
+.stop .tools .icon-btn:last-child { margin-left: 6px; }
+.seg button { height: 40px; }
+.more-btn { min-height: 44px; }
+.leg select, .leg-note { min-height: 44px; }
+.legend .link { min-height: 40px; }
 </style>
 </head>
 <body>

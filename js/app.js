@@ -308,9 +308,18 @@ function reveal(el) {
   if (r.top < b.top + 8 || r.bottom > bottom - 12) box.scrollTop += r.top - (b.top + Math.min(90, room / 3));
 }
 function initKeyboard() {
+  // Enter gaat naar het volgende veld als dat er is, en sluit anders het toetsenbord
+  document.addEventListener('keydown', e => {
+    const el = e.target;
+    if (e.key !== 'Enter' || e.isComposing || e.defaultPrevented || !el || el.tagName !== 'INPUT' || !typing(el)) return;
+    const next = el.dataset.next && $(el.dataset.next);
+    e.preventDefault();
+    if (next) next.focus(); else el.blur();
+  });
   document.addEventListener('focusin', e => {
     const el = e.target;
     if (!typing(el)) return;
+    if (el.tagName === 'INPUT' && !el.getAttribute('enterkeyhint')) el.setAttribute('enterkeyhint', el.dataset.next ? 'next' : el.type === 'search' ? 'search' : 'done');
     if (el.closest('#editor') && !wide() && ui.size !== 'full') { ui.sizeBefore = ui.sizeBefore || ui.size; setSize('full'); }
     setTimeout(() => { keyboardRoom(); reveal(el); }, 320);
   });
@@ -980,9 +989,9 @@ function photoGrid(s) {
 function stopDetails(s, withStory) {
   const inp = (key, id, ph, extra = {}) => h('input', { id: `${id}-${s.id}`, value: s[key] || '', placeholder: ph, autocomplete: 'off', ...extra, oninput: e => { s[key] = e.target.value; touch(); } });
   const stay = h('div', { class: 'fields stay-in' },
-    field('Verblijf', inp('stayName', 'stay-name', 'Naam van hotel of huisje', { maxlength: '120' }), true),
-    field('Adres', inp('stayAddr', 'stay-addr', 'Straat, plaats', { maxlength: '200' }), true),
-    field('Reserveringscode', inp('stayCode', 'stay-code', 'Bijvoorbeeld ABC123', { maxlength: '60', autocapitalize: 'characters', spellcheck: 'false' })),
+    field('Verblijf', inp('stayName', 'stay-name', 'Naam van hotel of huisje', { maxlength: '120', 'data-next': `stay-addr-${s.id}` }), true),
+    field('Adres', inp('stayAddr', 'stay-addr', 'Straat, plaats', { maxlength: '200', 'data-next': `stay-code-${s.id}` }), true),
+    field('Reserveringscode', inp('stayCode', 'stay-code', 'Bijvoorbeeld ABC123', { maxlength: '60', 'data-next': `stay-link-${s.id}`, autocapitalize: 'characters', spellcheck: 'false' })),
     field('Link naar boeking', inp('stayLink', 'stay-link', 'https://', { maxlength: '500', type: 'url', inputmode: 'url', autocapitalize: 'none', spellcheck: 'false' })));
   return h('div', { class: 'details' }, stay, withStory && storyBox(s), withStory && photoGrid(s));
 }
@@ -1109,7 +1118,7 @@ function renderChecks(kind) {
   const open = rows.filter(x => !x.done).length;
   const late = kind === 'todo' ? rows.filter(x => !x.done && isLate(x.due)).length : 0;
   $(`sec-${kind}-cnt`).textContent = rows.length ? (open ? `${open} open${late ? ` · ${late} te laat` : ''}` : 'alles klaar') : '';
-  const add = h('input', { id: `new-${kind}`, placeholder: LISTS[kind][0], 'aria-label': LISTS[kind][1], autocomplete: 'off', onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); push(); } } });
+  const add = h('input', { id: `new-${kind}`, placeholder: LISTS[kind][0], 'aria-label': LISTS[kind][1], autocomplete: 'off', enterkeyhint: 'enter', onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); push(); } } });
   const push = () => { const text = add.value.trim(); if (!text) return; item.todos.push({ id: uid('c'), list: kind, text, done: false }); touch(); renderChecks(kind); $(`new-${kind}`).focus(); };
   box.replaceChildren(
     ...rows.map(r => h('div', { class: 'crow' + (r.done ? ' done' : '') },
@@ -1204,8 +1213,9 @@ function renderCosts() {
   };
   const people = h('input', { type: 'number', id: 'cost-people', min: '1', max: '20', inputmode: 'numeric', value: String(item.people || 2), oninput: e => { item.people = Math.max(1, Math.min(20, Math.round(+e.target.value || 2))); touch(); upd(); } });
   box.replaceChildren(
+    item.costs.length ? h('div', { class: 'crow-head', 'aria-hidden': 'true' }, h('span', { class: 'c1' }, 'Omschrijving'), h('span', { class: 'c2' }, 'Bedrag'), h('span', { class: 'c3' }, 'Wie')) : '',
     ...item.costs.map(c => h('div', { class: 'crow cost' },
-      h('input', { id: `cl-${c.id}`, value: c.label, placeholder: 'Bijvoorbeeld: vluchten', 'aria-label': 'Omschrijving', autocomplete: 'off', oninput: e => { c.label = e.target.value; touch(); } }),
+      h('input', { id: `cl-${c.id}`, value: c.label, placeholder: 'Bijvoorbeeld: vluchten', 'aria-label': 'Omschrijving', autocomplete: 'off', 'data-next': `ca-${c.id}`, oninput: e => { c.label = e.target.value; touch(); } }),
       h('span', { class: 'eur' }, '€'),
       h('input', { type: 'number', id: `ca-${c.id}`, min: '0', step: '0.01', inputmode: 'decimal', value: c.amount ? String(c.amount) : '', placeholder: '0', 'aria-label': 'Bedrag in euro', oninput: e => { c.amount = Math.max(0, Math.round((+e.target.value || 0) * 100) / 100); touch(); upd(); } }),
       whoChip(c, 'by', 'Wie betaalde dit', 'samen betaald', renderCosts),
@@ -1327,7 +1337,21 @@ function pickPlace(title, cb) {
   const list = h('ul', { class: 'results' });
   const hint = h('p', { class: 'hint' }, 'Ruim 49.000 plaatsen, ook zonder internet. Staat je plek er niet bij, sluit dit venster en tik op de bol.');
   panel(title, input, list, hint);
+  // nog niets getypt: bied de plekken aan die jullie al eens gebruikten, de nieuwste reis eerst
+  const recent = () => {
+    const out = [], seen = new Set(), put = x => { const k = norm(x.name || '') + '|' + (x.cc || ''); if (!x.name || seen.has(k)) return; seen.add(k); out.push({ name: x.name, cc: x.cc, lat: x.lat, lng: x.lng }); };
+    if (ui.editing && ui.editing.type === 'trip') ui.editing.item.stops.forEach(put);
+    for (const t of [...state.trips].sort((a, b) => (b.start || '').localeCompare(a.start || ''))) t.stops.forEach(put);
+    state.wishes.forEach(put);
+    return out.slice(0, 8);
+  };
   const run = () => {
+    if (norm(input.value).length < 2) {
+      const mine = recent();
+      list.replaceChildren(...(mine.length ? [h('li', { class: 'results-h' }, 'Eerder gebruikt')] : []), ...mine.map(p => h('li', {}, h('button', { type: 'button', onclick: () => { closeModal(); cb(p); } }, h('b', {}, p.name), h('span', {}, countryName(p.cc) || '')))));
+      hint.hidden = false; hint.textContent = 'Ruim 49.000 plaatsen, ook zonder internet. Staat je plek er niet bij, sluit dit venster en tik op de bol.';
+      return;
+    }
     if (!cities) return;
     const found = searchCities(input.value);
     list.replaceChildren(...found.map(r => {
@@ -1338,6 +1362,7 @@ function pickPlace(title, cb) {
     if (!found.length && norm(input.value).length >= 2) { hint.hidden = false; hint.textContent = 'Niets gevonden. Probeer de Engelse of lokale naam, of sluit dit venster en tik op de bol.'; }
   };
   input.addEventListener('input', run);
+  run();
   loadCities().then(run, () => { hint.textContent = 'De plaatsenlijst kon niet worden geladen. Sluit dit venster en tik op de bol om een plek te prikken.'; });
   input.focus();
 }
@@ -1626,20 +1651,15 @@ function openSettings() {
     h('div', { class: 'group-h' }, h('h2', {}, 'Thuisbasis')),
     h('p', {}, h0 ? `${h0.name}${countryName(h0.cc) ? ', ' + countryName(h0.cc) : ''}. Elke reis begint en eindigt hier, tenzij je dat bij een reis uitzet.` : 'Kies waar jullie wonen. Elke reis begint en eindigt dan thuis, met een eigen vervoermiddel voor de heenreis en de terugreis.'),
     h('div', { class: 'stack' },
-      h('button', { class: 'btn' + (h0 ? '' : ' primary'), type: 'button', id: 'home-pick', disabled: !ok, onclick: () => pickPlace('Waar wonen jullie?', place => { setSettings({ home: place }); openSettings(); }) }, icon('home'), h0 ? 'Andere thuisbasis kiezen' : 'Thuisbasis kiezen'),
+      h('button', { class: 'btn' + (h0 ? '' : ' primary'), type: 'button', id: 'home-pick', disabled: !ok, onclick: () => pickPlace('Waar wonen jullie?', place => { setSettings({ home: place }); openSettings(); toast('Thuisbasis bewaard.'); }) }, icon('home'), h0 ? 'Andere thuisbasis kiezen' : 'Thuisbasis kiezen'),
       h0 && h('button', { class: 'btn danger', type: 'button', id: 'home-clear', onclick: () => { setSettings({ home: null }); openSettings(); } }, 'Thuisbasis weghalen')),
-    ...shareSection(),
-    h('div', { class: 'group-h' }, h('h2', {}, "Regio's")),
-    h('label', { class: 'check', for: 'set-regions' }, h('input', { type: 'checkbox', id: 'set-regions', checked: regionsOn(), disabled: !ok, onchange: e => setSettings({ regions: e.target.checked }) }), 'Kleur ook provincies, staten en regio\'s in'),
-    h('p', { class: 'hint' }, 'Het land krijgt dan een lichte tint en de regio waar jullie waren de volle kleur.'),
-    h('div', { class: 'group-h' }, h('h2', {}, 'Landnamen')),
-    h('label', { class: 'check', for: 'set-names' }, h('input', { type: 'checkbox', id: 'set-names', checked: state.settings.names !== false, disabled: !ok, onchange: e => setSettings({ names: e.target.checked }) }), 'Toon landnamen op de bol'),
     h('div', { class: 'group-h' }, h('h2', {}, 'Reizigers')),
     h('p', {}, 'Jullie twee namen. Daarmee geef je bij een reis aan wie iets regelt en wie iets betaalde.'),
-    h('div', { class: 'fields' }, ...[0, 1].map(i => field(`Naam ${i + 1}`, h('input', { id: `set-name-${i}`, value: (Array.isArray(state.settings.people) && state.settings.people[i]) || '', maxlength: '30', autocomplete: 'off', disabled: !ok, onchange: () => {
+    h('div', { class: 'fields' }, ...[0, 1].map(i => field(`Naam ${i + 1}`, h('input', { id: `set-name-${i}`, 'data-next': i ? null : 'set-name-1', value: (Array.isArray(state.settings.people) && state.settings.people[i]) || '', maxlength: '30', autocomplete: 'off', disabled: !ok, onchange: () => {
       const v = [0, 1].map(j => $(`set-name-${j}`).value.trim().slice(0, 30));
-      setSettings({ people: v[0] || v[1] ? v : null });
+      setSettings({ people: v[0] || v[1] ? v : null }); toast(v[0] || v[1] ? 'Namen bewaard.' : 'De namen zijn leeggemaakt.');
     } })))),
+    ...shareSection(),
     h('div', { class: 'group-h' }, h('h2', {}, 'Inpaklijst')),
     h('p', {}, 'Wat altijd mee moet. Elke nieuwe reis begint met deze lijst; bij een reis kun je hem aanvullen.'),
     h('div', { class: 'fields' }, field('Basislijst, één ding per regel', (() => {
@@ -1650,6 +1670,11 @@ function openSettings() {
       ta.value = basePack().join('\n');
       return ta;
     })(), true)),
+    h('div', { class: 'group-h' }, h('h2', {}, "Regio's")),
+    h('label', { class: 'check', for: 'set-regions' }, h('input', { type: 'checkbox', id: 'set-regions', checked: regionsOn(), disabled: !ok, onchange: e => { setSettings({ regions: e.target.checked }); toast('Bewaard.'); } }), 'Kleur ook provincies, staten en regio\'s in'),
+    h('p', { class: 'hint' }, 'Het land krijgt dan een lichte tint en de regio waar jullie waren de volle kleur.'),
+    h('div', { class: 'group-h' }, h('h2', {}, 'Landnamen')),
+    h('label', { class: 'check', for: 'set-names' }, h('input', { type: 'checkbox', id: 'set-names', checked: state.settings.names !== false, disabled: !ok, onchange: e => { setSettings({ names: e.target.checked }); toast('Bewaard.'); } }), 'Toon landnamen op de bol'),
     h('div', { class: 'group-h' }, h('h2', {}, 'Back-up')),
     h('p', {}, store.mode === 'db' ? 'Je reizen staan bij deze pagina in je Claude-account opgeslagen. Met een back-up heb je ze ook als los bestand.' : store.mode === 'sync' ? "Je reizen en foto's staan in jullie gedeelde bol. Met een back-up heb je ze ook als los bestand." : "Je reizen en foto's staan alleen op dit toestel. Bewaar af en toe een back-up, bijvoorbeeld in Bestanden of iCloud."),
     h('p', { class: 'hint', id: 'backup-last' }, backupLine()),
