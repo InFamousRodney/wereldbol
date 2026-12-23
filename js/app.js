@@ -428,15 +428,20 @@ function renderView() {
 
 // ---------- bewerken
 let saveT = 0;
-function persist() {
+// Een nieuwe reis of droomplek (ed.draft) wordt pas bewaard na Bewaar, of als je het scherm verlaat (force).
+function persist(force) {
   const ed = ui.editing;
   if (!ed || !ed.dirty) return;
-  ed.dirty = false;
+  if (ed.draft && force !== true) return;
   const it = ed.item;
-  if (ed.type === 'trip') {
-    if (!it.name.trim() && !it.stops.length) return;
-    store.saveTrip(it).catch(saveFailed);
-  } else store.saveWish(it).catch(saveFailed);
+  if (ed.type === 'trip' && !it.name.trim() && !it.stops.length) { ed.dirty = false; return; }
+  ed.dirty = false;
+  // velden waar de ander tegelijk aan zat, blijven zoals de ander ze bewaarde tot je zelf kiest
+  const out = structuredClone(it);
+  if (ed.clash) for (const [k, v] of Object.entries(ed.clash)) { if (v === undefined) delete out[k]; else out[k] = structuredClone(v); }
+  ed.sent = structuredClone(out);
+  (ed.type === 'trip' ? store.saveTrip(out, ed.base) : store.saveWish(out, ed.base)).catch(saveFailed);
+  if (!ed.saved && ed.fromWish) { store.deleteWish(ed.fromWish).catch(saveFailed); ed.fromWish = null; }
   ed.saved = true;
 }
 function saveFailed() { toast('Bewaren lukte niet. Controleer je verbinding en probeer het opnieuw.'); }
@@ -444,7 +449,7 @@ function saveFailed() { toast('Bewaren lukte niet. Controleer je verbinding en p
 function syncFailed() { toast('Bewaren op de gedeelde bol lukte niet. Je laatste wijziging is niet bewaard.', 6000); }
 function touch(structural) {
   const ed = ui.editing;
-  ed.dirty = true;
+  ed.dirty = true; ed.touched = true;
   clearTimeout(saveT); saveT = setTimeout(persist, 600);
   if (structural && ed.type === 'trip' && $('stops')) renderStops();
   else if (ed.type === 'trip') updateTotals();
@@ -455,7 +460,9 @@ function showEditor(on) {
   if (on && ui.size === 'peek') setSize('half');
 }
 function closeEditor() {
-  clearTimeout(saveT); persist();
+  const ed0 = ui.editing;
+  clearTimeout(saveT); persist(true);
+  if (ed0 && ed0.clash && !ed0.gone) toast(`Je wijziging aan ${clashNames(ed0.clash)} is niet bewaard: de ander wijzigde dat tegelijk.`, 6000);
   ui.editing = null; ui.tap = null; $('tapcard').hidden = true;
   showEditor(false); renderView(); syncGlobe();
 }
@@ -463,6 +470,98 @@ function field(label, control, full) {
   control.id ||= uid('f');
   return h('div', { class: 'field' + (full ? ' full' : '') }, h('label', { for: control.id }, label), control);
 }
+// ---------- nieuw: pas toevoegen na Bewaar
+const hasContent = ed => (ed.type === 'trip' ? !!(ed.item.name.trim() || ed.item.stops.length) : true);
+function draftTop() {
+  return h('div', { class: 'ed-top' },
+    h('button', { class: 'btn quiet', type: 'button', id: 'ed-cancel', onclick: cancelDraft }, 'Annuleer'),
+    h('button', { class: 'btn primary', type: 'button', id: 'ed-save', onclick: saveDraft }, 'Bewaar'));
+}
+function saveDraft() {
+  const ed = ui.editing;
+  if (!hasContent(ed)) return toast('Geef de reis een naam of voeg een plek toe.');
+  ed.dirty = true;
+  closeEditor();
+  toast(ed.type === 'trip' ? 'De reis is toegevoegd.' : 'De droomplek is toegevoegd.');
+}
+function cancelDraft() {
+  const ed = ui.editing;
+  const drop = () => {
+    ed.dirty = false; ed.clash = null; clearTimeout(saveT);
+    if (ed.type === 'trip') for (const s of ed.item.stops) dropPhotos(s.photos);
+    // was hij al bewaard omdat de app naar de achtergrond ging, dan gaat hij nu weer weg
+    if (ed.saved) (ed.type === 'trip' ? store.deleteTrip(ed.item.id) : store.deleteWish(ed.item.id)).catch(saveFailed);
+    closeEditor();
+  };
+  if (!ed.touched) return drop();
+  confirmBox(ed.type === 'trip' ? 'Reis niet bewaren?' : 'Droomplek niet bewaren?', 'Wat je hebt ingevuld gaat verloren.', 'Gooi weg', drop);
+}
+
+// ---------- samen bewerken: wat de ander intussen wijzigde komt erbij, zonder jouw werk te overschrijven
+const canon = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x));
+const same = (a, b) => canon(a) === canon(b);
+const normItem = (type, it) => { if (type === 'trip') { it.todos ||= []; it.costs ||= []; } return it; };
+const FIELD_NAMES = { name: 'de naam', start: 'de datums', end: 'de datums', note: 'de notitie', status: 'de status', stops: 'de route', todos: 'de lijstjes', costs: 'het budget', people: 'het budget', home: 'de heen- en terugreis', backVia: 'de heen- en terugreis', season: 'de beste tijd', lat: 'de plek', lng: 'de plek', cc: 'de plek' };
+const clashNames = clash => [...new Set(Object.keys(clash).map(k => FIELD_NAMES[k] || 'een veld'))].join(' en ');
+function mergeRemote() {
+  const ed = ui.editing;
+  if (!ed || !ed.saved || !status.ready) return;
+  const raw = (ed.type === 'trip' ? state.trips : state.wishes).find(x => x.id === ed.item.id);
+  if (!raw) {
+    if (!ed.seen) return; // net zelf bewaard en nog niet terug van de opslag
+    ed.dirty = false; ed.gone = true; clearTimeout(saveT); closeEditor();
+    return toast(ed.type === 'trip' ? 'Deze reis is op de andere telefoon verwijderd.' : 'Deze droomplek is op de andere telefoon verwijderd.', 6000);
+  }
+  ed.seen = true;
+  const theirs = normItem(ed.type, structuredClone(raw)), base = ed.base || {}, sent = ed.sent || base, mine = ed.item;
+  const taken = [], clash = { ...(ed.clash || {}) };
+  for (const k of new Set([...Object.keys(theirs), ...Object.keys(base), ...Object.keys(mine)])) {
+    if (k === 'id') continue;
+    const t = theirs[k];
+    if (same(mine[k], t)) { delete clash[k]; continue; }
+    if (same(t, base[k]) || same(t, sent[k])) continue; // de ander veranderde dit veld niet
+    if (same(mine[k], base[k]) || same(mine[k], sent[k])) { if (t === undefined) delete mine[k]; else mine[k] = structuredClone(t); taken.push(k); }
+    else clash[k] = t; // allebei tegelijk hetzelfde veld: laat kiezen
+  }
+  ed.base = theirs;
+  ed.clash = Object.keys(clash).length ? clash : null;
+  if (taken.length) { refreshEditor(taken); toast(`Bijgewerkt: de ander wijzigde ${clashNames(Object.fromEntries(taken.map(k => [k, 1])))}.`, 4500); }
+  renderClash();
+}
+// Zet gewijzigde velden in het open scherm, zonder dat je je plek of je cursor kwijtraakt.
+function refreshEditor(keys) {
+  const ed = ui.editing, it = ed.item, a = document.activeElement, aid = a && a.id, pos = a && 'selectionStart' in a ? a.selectionStart : null, top = $('editor').scrollTop;
+  const put = (id, v) => { const el = $(id); if (el) el.value = v || ''; };
+  if (ed.type === 'trip') {
+    put('trip-name', it.name); put('trip-start', it.start); put('trip-end', it.end); put('trip-note', it.note);
+    for (const v of ['plan', 'done']) { const b = $('st-' + v); if (b) b.setAttribute('aria-pressed', String(it.status === v)); }
+    if (keys.some(k => ['stops', 'home', 'backVia'].includes(k))) renderStops();
+    if (keys.includes('todos')) { renderChecks('todo'); renderChecks('pack'); }
+    if (keys.some(k => ['costs', 'people'].includes(k))) renderCosts();
+    updateTotals();
+  } else { put('wish-name', it.name); put('wish-season', it.season); put('wish-note', it.note); }
+  renderTop(); syncGlobe();
+  $('editor').scrollTop = top;
+  const el = aid && $(aid);
+  if (el && el !== document.activeElement) { el.focus({ preventScroll: true }); if (pos != null) try { el.setSelectionRange(pos, pos); } catch {} }
+}
+function renderClash() {
+  const ed = ui.editing, old = $('clash');
+  if (old) old.remove();
+  if (!ed || !ed.clash) return;
+  const solve = mineWins => {
+    const keys = Object.keys(ed.clash);
+    if (!mineWins) for (const k of keys) { const t = ed.clash[k]; if (t === undefined) delete ed.item[k]; else ed.item[k] = structuredClone(t); }
+    ed.clash = null; renderClash();
+    if (mineWins) { ed.dirty = true; clearTimeout(saveT); persist(ed.draft ? undefined : true); } else refreshEditor(keys);
+  };
+  $('editor').querySelector('.ed-top').after(h('div', { class: 'banner clash', id: 'clash', role: 'alert' },
+    h('b', {}, 'Jullie wijzigden tegelijk hetzelfde'), `De ander heeft zojuist ook ${clashNames(ed.clash)} gewijzigd. Welke versie wil je houden?`,
+    h('div', { class: 'add-row' },
+      h('button', { class: 'btn', type: 'button', id: 'clash-mine', onclick: () => solve(true) }, 'Houd de mijne'),
+      h('button', { class: 'btn', type: 'button', id: 'clash-theirs', onclick: () => solve(false) }, 'Neem die van de ander'))));
+}
+
 function editorTop(...right) {
   return h('div', { class: 'ed-top' }, h('button', { class: 'btn danger', type: 'button', id: 'ed-back', style: 'color:var(--ink)', onclick: closeEditor }, icon('back'), 'Klaar'), ...right);
 }
@@ -471,7 +570,7 @@ function openTrip(trip, statusNew) {
   stopPlay();
   const item = trip ? structuredClone(trip) : { id: uid('t'), name: '', status: statusNew || 'plan', start: '', end: '', note: '', stops: [] };
   item.todos ||= []; item.costs ||= [];
-  ui.editing = { type: 'trip', item, saved: !!trip, dirty: false, stopId: null, open: new Set() };
+  ui.editing = { type: 'trip', item, saved: !!trip, draft: !trip, seen: !!trip, base: trip ? structuredClone(item) : null, dirty: false, stopId: null, open: new Set() };
   const ed = $('editor');
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Status van de reis' },
     ...[['plan', 'Gepland'], ['done', 'Geweest']].map(([v, l]) => h('button', { type: 'button', id: 'st-' + v, 'aria-pressed': String(item.status === v), onclick: e => {
@@ -486,7 +585,7 @@ function openTrip(trip, statusNew) {
   note.value = item.note || '';
   const section = (id, title, ...body) => h('details', { class: 'sec', id }, h('summary', {}, title, h('span', { class: 'cnt', id: id + '-cnt' })), ...body);
   ed.replaceChildren(
-    editorTop(seg), name,
+    ...(trip ? [editorTop(seg)] : [draftTop(), h('div', { class: 'ed-row' }, seg)]), name,
     h('div', { class: 'fields' }, field('Van', start), field('Tot', end)),
     h('div', { class: 'group-h' }, h('h2', {}, 'Route')),
     h('div', { id: 'home-row' }),
@@ -498,8 +597,8 @@ function openTrip(trip, statusNew) {
     section('sec-pack', 'Inpakken', h('div', { id: 'list-pack' })),
     section('sec-cost', 'Budget', h('div', { id: 'list-cost' })),
     h('div', { class: 'fields' }, field('Notities', note, true)),
-    h('div', { class: 'ed-foot' }, h('button', { class: 'btn danger', type: 'button', id: 'trip-delete', onclick: () => confirmBox('Reis verwijderen?', `${item.name || 'Deze reis'} en de route verdwijnen. Dit kun je niet terugdraaien.`, 'Verwijder reis', () => {
-      const ed0 = ui.editing; ed0.dirty = false; clearTimeout(saveT);
+    !trip ? '' : h('div', { class: 'ed-foot' }, h('button', { class: 'btn danger', type: 'button', id: 'trip-delete', onclick: () => confirmBox('Reis verwijderen?', `${item.name || 'Deze reis'} en de route verdwijnen. Dit kun je niet terugdraaien.`, 'Verwijder reis', () => {
+      const ed0 = ui.editing; ed0.dirty = false; ed0.clash = null; clearTimeout(saveT);
       for (const s of item.stops) dropPhotos(s.photos);
       if (ed0.saved) store.deleteTrip(item.id).catch(saveFailed);
       closeEditor();
@@ -652,7 +751,7 @@ function renderCosts() {
 function openWish(wish, isNew) {
   stopPlay();
   const item = structuredClone(wish);
-  ui.editing = { type: 'wish', item, saved: !isNew, dirty: !!isNew };
+  ui.editing = { type: 'wish', item, saved: !isNew, draft: !!isNew, seen: !isNew, base: isNew ? null : structuredClone(item), dirty: !!isNew };
   ui.tab = 'wishes';
   const name = h('input', { class: 'title-in', id: 'wish-name', value: item.name, 'aria-label': 'Naam van de plek', autocomplete: 'off', oninput: e => { item.name = e.target.value; touch(); } });
   const season = h('select', { id: 'wish-season', onchange: e => { item.season = e.target.value; touch(); } }, SEASONS.map(([v, l]) => h('option', { value: v, selected: item.season === v }, l)));
@@ -661,7 +760,7 @@ function openWish(wish, isNew) {
   const plans = state.trips.filter(t => t.status !== 'done');
   const target = h('select', { id: 'wish-target' }, h('option', { value: '' }, 'Een nieuwe reis'), plans.map(t => h('option', { value: t.id }, t.name || 'Naamloze reis')));
   $('editor').replaceChildren(
-    editorTop(h('span', { class: 'lbl', style: 'padding-right:8px' }, countryName(item.cc) || 'Droomplek')), name,
+    ...(isNew ? [draftTop(), h('div', { class: 'ed-row' }, h('span', { class: 'lbl' }, countryName(item.cc) || 'Droomplek'))] : [editorTop(h('span', { class: 'lbl', style: 'padding-right:8px' }, countryName(item.cc) || 'Droomplek'))]), name,
     h('div', { class: 'fields' }, field('Beste tijd', season, true), field('Notitie', note, true)),
     h('div', { class: 'group-h' }, h('h2', {}, 'Er een reis van maken')),
     h('div', { class: 'fields' }, field('Toevoegen aan', target, true)),
@@ -669,21 +768,22 @@ function openWish(wish, isNew) {
       const place = { name: item.name || 'Plek', cc: item.cc, lat: item.lat, lng: item.lng };
       const existing = state.trips.find(t => t.id === target.value);
       const ed0 = ui.editing; ed0.dirty = false; clearTimeout(saveT);
-      if (ed0.saved) store.deleteWish(item.id).catch(saveFailed);
+      // bij een nieuwe reis verdwijnt de droom pas als die reis ook echt bewaard is
+      if (ed0.saved && existing) store.deleteWish(item.id).catch(saveFailed);
       ui.editing = null; ui.tab = 'trips';
       openTrip(existing || null, 'plan');
+      if (!existing && ed0.saved) ui.editing.fromWish = item.id;
       if (!existing && !ui.editing.item.name) { ui.editing.item.name = place.name; $('trip-name').value = place.name; }
       addStop(place);
       if (item.note && !ui.editing.item.note) { ui.editing.item.note = item.note; $('trip-note').value = item.note; }
-      toast(existing ? `${place.name} staat nu in ${existing.name || 'de reis'}` : 'Er is een geplande reis van gemaakt');
+      toast(existing ? `${place.name} staat nu in ${existing.name || 'de reis'}` : 'Tik op Bewaar om er een geplande reis van te maken');
     } }, 'Plan deze droom')),
-    h('div', { class: 'ed-foot' }, h('button', { class: 'btn danger', type: 'button', id: 'wish-delete', onclick: () => {
-      const ed0 = ui.editing; ed0.dirty = false; clearTimeout(saveT);
+    isNew ? '' : h('div', { class: 'ed-foot' }, h('button', { class: 'btn danger', type: 'button', id: 'wish-delete', onclick: () => {
+      const ed0 = ui.editing; ed0.dirty = false; ed0.clash = null; clearTimeout(saveT);
       if (ed0.saved) store.deleteWish(item.id).catch(saveFailed);
       closeEditor();
     } }, 'Verwijder droomplek')));
   showEditor(true); $('editor').scrollTop = 0;
-  if (isNew) { clearTimeout(saveT); saveT = setTimeout(persist, 300); }
   renderTop(); syncGlobe();
   globe.flyTo(item.lat, item.lng, Math.max(globe.zoom, 3.5));
 }
@@ -1090,13 +1190,15 @@ async function boot() {
   $('layers').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const k = b.dataset.layer; ui.layers[k] = !ui.layers[k]; b.setAttribute('aria-pressed', String(ui.layers[k])); syncGlobe(); });
   $('play').addEventListener('click', () => (ui.play ? stopPlay() : startPlay()));
   $('menu').addEventListener('click', openSettings);
-  addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('modal').hidden) closeModal(); else if (ui.editing) closeEditor(); } });
-  addEventListener('pagehide', persist);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
+  addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('modal').hidden) closeModal(); else if (ui.editing) { if (ui.editing.draft) cancelDraft(); else closeEditor(); } } });
+  // gaat de app naar de achtergrond, dan wordt ook een nieuwe, nog niet bewaarde reis vastgelegd: liever te veel dan kwijt
+  addEventListener('pagehide', () => persist(true));
+  document.addEventListener('visibilitychange', () => { if (document.hidden) persist(true); });
   renderView();
   let first = true;
   store = await openStore((s, st) => {
     state = { trips: [], wishes: [], settings: {}, ...s }; status = st;
+    mergeRemote();
     if (regionsOn() && !regions) loadRegions().then(() => { syncGlobe(); renderView(); }, () => {});
     renderView(); syncGlobe();
     if (first && st.ready && globe) {

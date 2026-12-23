@@ -2,7 +2,7 @@
 // Werkt ook zonder internet; wijzigingen gaan mee zodra er weer verbinding is.
 import { initializeApp } from '../vendor/firebase-app.js';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, connectFirestoreEmulator,
-  collection, doc, onSnapshot, setDoc, deleteDoc, getDoc, getDocs } from '../vendor/firebase-firestore.js';
+  collection, doc, onSnapshot, setDoc, updateDoc, deleteField, deleteDoc, getDoc, getDocs } from '../vendor/firebase-firestore.js';
 
 const clean = o => JSON.parse(JSON.stringify(o));
 const toB64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result.split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
@@ -53,6 +53,17 @@ export function syncStore(config, code, onChange) {
   // Weigert de server een wijziging (te groot, geen toegang), dan hoort de gebruiker dat.
   const fire = p => { p.catch(err => { console.error(err); if (api.onError) api.onError(err); }); return Promise.resolve(); };
   const set = (name, item) => { const { id, ...body } = clean(item); return fire(setDoc(ref(name, id), body)); };
+  // Bij een bestaand item gaan alleen de velden mee die echt veranderd zijn. Zo overschrijft de ene telefoon
+  // niet wat de andere intussen in een ander veld heeft gewijzigd, ook niet na een tijd zonder verbinding.
+  const canon = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x));
+  const patch = (name, item, base) => {
+    const { id, ...body } = clean(item), { id: _, ...old } = clean(base), data = {};
+    for (const k of new Set([...Object.keys(body), ...Object.keys(old)])) {
+      if (canon(body[k]) === canon(old[k])) continue;
+      data[k] = k in body ? body[k] : deleteField();
+    }
+    return Object.keys(data).length ? fire(updateDoc(ref(name, id), data)) : Promise.resolve();
+  };
   const del = (name, id) => fire(deleteDoc(ref(name, id)));
   const photos = {
     max: 1280, // kleiner dan lokaal: een foto moet in één document van 1 MB passen
@@ -63,8 +74,8 @@ export function syncStore(config, code, onChange) {
   };
   return Object.assign(api, {
     mode: 'sync', code, photos,
-    saveTrip: t => set('trips', t), deleteTrip: id => del('trips', id),
-    saveWish: w => set('wishes', w), deleteWish: id => del('wishes', id),
+    saveTrip: (t, base) => (base ? patch('trips', t, base) : set('trips', t)), deleteTrip: id => del('trips', id),
+    saveWish: (w, base) => (base ? patch('wishes', w, base) : set('wishes', w)), deleteWish: id => del('wishes', id),
     saveSettings: s => fire(setDoc(ref('meta', 'settings'), clean(s))),
     async replaceAll(s) {
       for (const t of state.trips) del('trips', t.id);
