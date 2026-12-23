@@ -63,6 +63,9 @@ const isEmpty = () => !state.trips.length && !state.wishes.length;
 const home = () => (state.settings && state.settings.home) || null;
 const regionsOn = () => !!(state.settings && state.settings.regions);
 const eur = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+const eurCents = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// hele bedragen zonder centen, de rest met
+const money = v => (Math.abs(v - Math.round(v)) < 0.005 ? eur.format(Math.round(v)) : eurCents.format(v));
 const countryName = cc => (cc && world.names[cc]) || '';
 const norm = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
@@ -290,6 +293,29 @@ function layout() {
   globe && globe.setViewport({ cx: W / 2, cy: top + free / 2, r: Math.max(70, Math.min(W * 0.46, free * 0.47)) });
 }
 function setSize(size) { ui.size = size; layout(); }
+// ---------- schermtoetsenbord: het paneel gaat naar volle hoogte en het veld waarin je typt blijft in beeld
+const typing = el => !!el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['checkbox', 'radio', 'date', 'file', 'button'].includes(el.type)));
+function keyboardRoom() {
+  const vv = self.visualViewport, kb = vv ? Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop)) : 0;
+  document.documentElement.style.setProperty('--kb', (kb > 80 ? kb : 0) + 'px');
+}
+function reveal(el) {
+  if (!typing(el) || !el.isConnected) return;
+  const box = el.closest('#editor, .panel-b');
+  if (!box) return;
+  const vv = self.visualViewport, r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
+  const bottom = Math.min(b.bottom, vv ? vv.offsetTop + vv.height : innerHeight), room = bottom - b.top;
+  if (r.top < b.top + 8 || r.bottom > bottom - 12) box.scrollTop += r.top - (b.top + Math.min(90, room / 3));
+}
+function initKeyboard() {
+  document.addEventListener('focusin', e => {
+    const el = e.target;
+    if (!typing(el)) return;
+    if (el.closest('#editor') && !wide() && ui.size !== 'full') { ui.sizeBefore = ui.sizeBefore || ui.size; setSize('full'); }
+    setTimeout(() => { keyboardRoom(); reveal(el); }, 320);
+  });
+  if (self.visualViewport) visualViewport.addEventListener('resize', () => { keyboardRoom(); reveal(document.activeElement); });
+}
 function initGrip() {
   const grip = $('grip'), sheet = $('sheet');
   let drag = null;
@@ -494,6 +520,7 @@ function closeEditor() {
   clearTimeout(saveT); persist(true);
   if (ed0 && ed0.clash && !ed0.gone) toast(`Je wijziging aan ${clashNames(ed0.clash)} is niet bewaard: de ander wijzigde dat tegelijk.`, 6000);
   ui.editing = null; ui.tap = null; $('tapcard').hidden = true;
+  if (ui.sizeBefore) { const back = ui.sizeBefore; ui.sizeBefore = null; setSize(back); }
   showEditor(false); renderView(); syncGlobe();
   if (ed0 && ed0.fromReader && !ed0.gone && ed0.item.status === 'done') openReader(ed0.item.id);
 }
@@ -769,11 +796,11 @@ function openTrip(trip, statusNew) {
     ...[['plan', 'Gepland'], ['done', 'Geweest']].map(([v, l]) => h('button', { type: 'button', id: 'st-' + v, 'aria-pressed': String(item.status === v), onclick: e => {
       item.status = v;
       for (const b of e.currentTarget.parentElement.children) b.setAttribute('aria-pressed', String(b === e.currentTarget));
-      touch(true);
+      fitStatus(); touch(true);
     } }, mark(v), l)));
-  const name = h('input', { class: 'title-in', id: 'trip-name', placeholder: namePlaceholder(item), maxlength: '120', value: item.name, 'aria-label': 'Naam van de reis', autocomplete: 'off', oninput: e => { item.name = e.target.value; touch(); } });
-  const start = h('input', { type: 'date', id: 'trip-start', value: item.start, onchange: e => { item.start = e.target.value; touch(true); stopDates(true); } });
-  const end = h('input', { type: 'date', id: 'trip-end', value: item.end, onchange: e => { item.end = e.target.value; ui.editing.autoEnd = false; touch(true); } });
+  const name = h('input', { class: 'title-in', id: 'trip-name', placeholder: namePlaceholder(item), maxlength: '120', value: item.name, 'aria-label': 'Naam van de reis', autocomplete: 'off', oninput: e => { item.name = e.target.value; touch(); const need = $('draft-need'); if (need) need.hidden = hasContent(ui.editing); } });
+  const start = h('input', { type: 'date', id: 'trip-start', value: item.start, onchange: e => { item.start = e.target.value; checkDates('start'); touch(true); stopDates(true); } });
+  const end = h('input', { type: 'date', id: 'trip-end', value: item.end, min: item.start || null, onchange: e => { item.end = e.target.value; ui.editing.autoEnd = false; checkDates('end'); touch(true); } });
   const note = h('textarea', { id: 'trip-note', placeholder: 'Tips, adressen, wat je niet wilt vergeten', oninput: e => { item.note = e.target.value; touch(); } });
   note.value = item.note || '';
   const section = (id, title, ...body) => h('details', { class: 'sec', id }, h('summary', {}, title, h('span', { class: 'cnt', id: id + '-cnt' })), ...body);
@@ -781,8 +808,13 @@ function openTrip(trip, statusNew) {
   const planFirst = item.status !== 'done';
   const lists = [section('sec-todo', 'Nog regelen', h('div', { id: 'list-todo' })), section('sec-pack', 'Inpakken', h('div', { id: 'list-pack' })), section('sec-cost', 'Budget', h('div', { id: 'list-cost' }))];
   if (planFirst && item.todos.some(x => x.list === 'todo' && !x.done)) lists[0].open = true;
+  // bij een reis die al geweest is valt er niets meer te regelen of in te pakken
+  const fitStatus = () => { const was = item.status === 'done'; lists[0].hidden = lists[1].hidden = was; lists[2].querySelector('summary').firstChild.textContent = was ? 'Kosten' : 'Budget'; };
+  fitStatus();
   ed.replaceChildren(
     ...(trip ? [editorTop(seg)] : [draftTop(), h('div', { class: 'ed-row' }, seg)]), h('div', { class: 'name-field' }, field('Naam van de reis', name, true)),
+    trip ? '' : h('p', { class: 'hint', id: 'draft-need' }, 'Vul een naam in of voeg een plek toe; daarna kun je bewaren.'),
+    h('p', { class: 'field-err', id: 'date-err', role: 'alert', hidden: true }),
     h('div', { class: 'fields' }, field('Van', start), field('Tot', end)),
     ...(planFirst ? lists : []),
     h('div', { class: 'group-h' }, h('h2', {}, 'Route')),
@@ -814,6 +846,7 @@ function addStop(place) {
 }
 function updateTotals() {
   const nm = $('trip-name'); if (nm && ui.editing && ui.editing.type === 'trip') nm.placeholder = namePlaceholder(ui.editing.item);
+  const need = $('draft-need'); if (need && ui.editing) need.hidden = hasContent(ui.editing);
   const ed = ui.editing, f = tripFacts(ed.item), el = $('trip-totals');
   if (!el) return;
   el.textContent = f.w.legs.length ? `Totaal ${nf.format(Math.round(f.dist))} km · ${f.nights} ${f.nights === 1 ? 'nacht' : 'nachten'}${f.co2 >= 1 ? ` · ca. ${nf.format(Math.round(f.co2))} kg CO₂ per persoon` : ''}` : '';
@@ -879,6 +912,14 @@ function renderStops() {
   });
   stopDates(false);
   updateTotals();
+}
+// Een einddatum vóór de begindatum kan niet: zeg het en laat de einddatum leeg.
+function checkDates(changed) {
+  const ed = ui.editing, it = ed.item, endEl = $('trip-end'), err = $('date-err');
+  if (endEl) endEl.min = it.start || '';
+  const bad = DATE.test(it.start || '') && DATE.test(it.end || '') && it.end < it.start;
+  if (bad) { it.end = ''; if (endEl) endEl.value = ''; ed.autoEnd = false; }
+  if (err) { err.hidden = !bad; err.textContent = bad ? (changed === 'end' ? 'De einddatum ligt vóór de begindatum. Kies een latere einddatum.' : 'De einddatum lag vóór de nieuwe begindatum en is leeggemaakt.') : ''; }
 }
 // Datum per plek: begindatum plus de nachten ervoor. Met fill ook de einddatum, zolang je die niet zelf koos.
 function stopDates(fill) {
@@ -1064,6 +1105,7 @@ async function viewPhoto(stop, id, readOnly) {
 const LISTS = { todo: ['Bijvoorbeeld: vlucht boeken', 'Nog te regelen'], pack: ['Bijvoorbeeld: paspoorten', 'In te pakken'] };
 function renderChecks(kind) {
   const item = ui.editing.item, box = $('list-' + kind), rows = item.todos.filter(x => x.list === kind);
+  if (!box) return;
   const open = rows.filter(x => !x.done).length;
   const late = kind === 'todo' ? rows.filter(x => !x.done && isLate(x.due)).length : 0;
   $(`sec-${kind}-cnt`).textContent = rows.length ? (open ? `${open} open${late ? ` · ${late} te laat` : ''}` : 'alles klaar') : '';
@@ -1154,18 +1196,18 @@ function renderCosts() {
   const total = h('p', { class: 'totals', id: 'cost-total' });
   const settle = h('p', { class: 'totals', id: 'cost-settle' });
   const upd = () => {
-    const t = sum(), n = Math.max(1, +item.people || 2); $('sec-cost-cnt').textContent = t ? eur.format(t) : ''; total.textContent = t ? `Totaal ${eur.format(t)} · ${eur.format(t / n)} per persoon` : 'Nog geen kosten ingevuld.';
+    const t = sum(), n = Math.max(1, +item.people || 2); $('sec-cost-cnt').textContent = t ? money(t) : ''; total.textContent = t ? `Totaal ${money(t)} · ${money(t / n)} per persoon` : 'Nog geen kosten ingevuld.';
     // wat de een voorschoot en de ander, gelijk gedeeld
-    const paid = [0, 1].map(i => item.costs.reduce((a, c) => a + (c.by === i ? +c.amount || 0 : 0), 0)), diff = Math.round((paid[0] - paid[1]) / 2), p = duo();
+    const paid = [0, 1].map(i => item.costs.reduce((a, c) => a + (c.by === i ? +c.amount || 0 : 0), 0)), diff = Math.round((paid[0] - paid[1]) * 50) / 100, p = duo();
     settle.hidden = !(paid[0] || paid[1]);
-    settle.textContent = diff === 0 ? 'Jullie hebben evenveel voorgeschoten: niets te verrekenen.' : `${p.names[diff > 0 ? 0 : 1]} krijgt ${eur.format(Math.abs(diff))} van ${p.names[diff > 0 ? 1 : 0]}, als jullie alles gelijk delen.`;
+    settle.textContent = diff === 0 ? 'Jullie hebben evenveel voorgeschoten: niets te verrekenen.' : `${p.names[diff > 0 ? 0 : 1]} krijgt ${money(Math.abs(diff))} van ${p.names[diff > 0 ? 1 : 0]}, als jullie alles gelijk delen.`;
   };
   const people = h('input', { type: 'number', id: 'cost-people', min: '1', max: '20', inputmode: 'numeric', value: String(item.people || 2), oninput: e => { item.people = Math.max(1, Math.min(20, Math.round(+e.target.value || 2))); touch(); upd(); } });
   box.replaceChildren(
     ...item.costs.map(c => h('div', { class: 'crow cost' },
       h('input', { id: `cl-${c.id}`, value: c.label, placeholder: 'Bijvoorbeeld: vluchten', 'aria-label': 'Omschrijving', autocomplete: 'off', oninput: e => { c.label = e.target.value; touch(); } }),
       h('span', { class: 'eur' }, '€'),
-      h('input', { type: 'number', id: `ca-${c.id}`, min: '0', step: '1', inputmode: 'decimal', value: c.amount ? String(c.amount) : '', placeholder: '0', 'aria-label': 'Bedrag in euro', oninput: e => { c.amount = Math.max(0, +e.target.value || 0); touch(); upd(); } }),
+      h('input', { type: 'number', id: `ca-${c.id}`, min: '0', step: '0.01', inputmode: 'decimal', value: c.amount ? String(c.amount) : '', placeholder: '0', 'aria-label': 'Bedrag in euro', oninput: e => { c.amount = Math.max(0, Math.round((+e.target.value || 0) * 100) / 100); touch(); upd(); } }),
       whoChip(c, 'by', 'Wie betaalde dit', 'samen betaald', renderCosts),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': `Verwijder ${c.label || 'kostenpost'}`, onclick: () => { item.costs = item.costs.filter(x => x !== c); touch(); renderCosts(); } }, icon('x')))),
     h('div', { class: 'add-row' }, h('button', { class: 'btn quiet wide', type: 'button', id: 'add-cost', onclick: () => { const c = { id: uid('k'), label: '', amount: 0 }; item.costs.push(c); touch(); renderCosts(); $(`cl-${c.id}`).focus(); } }, icon('plus'), 'Kostenpost toevoegen')),
@@ -1188,6 +1230,7 @@ function openWish(wish, isNew) {
   $('editor').replaceChildren(
     ...(isNew ? [draftTop(), h('div', { class: 'ed-row' }, h('span', { class: 'lbl' }, countryName(item.cc) || 'Droomplek'))] : [editorTop(h('span', { class: 'lbl', style: 'padding-right:8px' }, countryName(item.cc) || 'Droomplek'))]), h('div', { class: 'name-field' }, field('Naam van de plek', name, true)),
     h('div', { class: 'fields' }, field('Beste tijd', season, true), field('Notitie', note, true)),
+    ...(isNew ? [] : [
     h('div', { class: 'group-h' }, h('h2', {}, 'Er een reis van maken')),
     h('div', { class: 'fields' }, field('Toevoegen aan', target, true)),
     h('div', { class: 'add-row' }, h('button', { class: 'btn primary wide', type: 'button', id: 'wish-plan', onclick: () => {
@@ -1203,7 +1246,7 @@ function openWish(wish, isNew) {
       addStop(place);
       if (item.note && !ui.editing.item.note) { ui.editing.item.note = item.note; $('trip-note').value = item.note; }
       toast(existing ? `${place.name} staat nu in ${existing.name || 'de reis'}` : 'Tik op Bewaar om er een geplande reis van te maken');
-    } }, 'Plan deze droom')),
+    } }, 'Plan deze droom'))]),
     isNew ? '' : h('div', { class: 'ed-foot' }, h('button', { class: 'btn danger', type: 'button', id: 'wish-delete', onclick: () => {
       const ed0 = ui.editing; ed0.dirty = false; ed0.clash = null; clearTimeout(saveT);
       if (ed0.saved) store.deleteWish(item.id).catch(saveFailed);
@@ -1629,7 +1672,7 @@ async function boot() {
   }
   layout();
   addEventListener('resize', layout);
-  initGrip();
+  initGrip(); initKeyboard();
   $('tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; ui.tab = b.dataset.tab; if (ui.size === 'peek') setSize('half'); renderView(); });
   $('layers').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const k = b.dataset.layer; ui.layers[k] = !ui.layers[k]; b.setAttribute('aria-pressed', String(ui.layers[k])); syncGlobe(); });
   $('play').addEventListener('click', () => (ui.play ? stopPlay() : startPlay()));

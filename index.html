@@ -137,7 +137,7 @@ button { cursor: pointer; }
 }
 #tabs button[aria-selected="true"] { background: var(--ink); color: var(--cream); }
 #note { flex: none; margin: 0 16px 10px; padding: 9px 12px; border-radius: 10px; background: var(--plan-soft); color: var(--plan-ink); font-size: 13px; }
-#view, #editor { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 2px 16px calc(var(--safe-b) + 24px); }
+#view, #editor { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 2px 16px calc(var(--safe-b) + 24px + var(--kb, 0px)); }
 
 .btn {
   min-height: 44px; padding: 0 16px; border-radius: 12px; border: 1.5px solid var(--ink); background: transparent; color: var(--ink);
@@ -267,6 +267,13 @@ a.btn { text-decoration: none; }
 .fav-s[aria-pressed="true"] { background: var(--been-soft); border-color: var(--been); color: var(--been); }
 .stop .inline { grid-column: 2 / -1; display: flex; flex-direction: column; gap: 8px; margin-top: 6px; min-width: 0; }
 .stop .inline textarea { width: 100%; min-height: 64px; border: 1.5px solid var(--rule); border-radius: 10px; background: #fffdf6; padding: 8px 10px; resize: vertical; }
+/* Onder 16 pixels zoomt een iPhone in zodra je in het veld tikt. */
+#sheet input:not([type="checkbox"]):not(.title-in), #sheet select, #sheet textarea, #modal input:not([type="checkbox"]), #modal select, #modal textarea { font-size: 16px; }
+.leg select { min-height: 40px; }
+.leg-note { min-height: 40px; }
+.field-err { margin: 8px 0 0; padding: 8px 12px; border-radius: 10px; background: var(--been-soft); color: var(--been); font-size: 14px; font-weight: 600; }
+#draft-need { margin: 6px 0 0; }
+.sec[hidden] { display: none; }
 .ed-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 22px; flex-wrap: wrap; }
 .hint { font-size: 13px; color: var(--ink-soft); margin: 8px 0 0; }
 .totals { font-size: 13px; color: var(--ink-soft); margin: 10px 0 0; font-variant-numeric: tabular-nums; }
@@ -337,7 +344,7 @@ img.big { width: 100%; max-height: 62vh; object-fit: contain; border-radius: 10p
 .panel { background: var(--paper); color: var(--ink); color-scheme: light; width: 100%; max-width: 480px; max-height: 100%; border-radius: 18px; display: flex; flex-direction: column; min-height: 0; box-shadow: 0 20px 60px rgba(0, 0, 0, .5); }
 .panel-h { display: flex; align-items: center; justify-content: space-between; padding: 12px 8px 8px 18px; gap: 8px; }
 .panel-h h2 { font: 400 22px/1.1 var(--display); margin: 0; }
-.panel-b { padding: 4px 18px 18px; overflow-y: auto; min-height: 0; }
+.panel-b { padding: 4px 18px calc(18px + var(--kb, 0px)); overflow-y: auto; min-height: 0; }
 .search { width: 100%; min-height: 48px; border: 1.5px solid var(--ink); border-radius: 12px; background: #fffdf6; padding: 8px 12px; }
 .results { list-style: none; margin: 8px 0 0; padding: 0; }
 .results button { width: 100%; text-align: left; border: 0; border-top: 1px solid var(--rule); background: none; padding: 11px 2px; display: block; }
