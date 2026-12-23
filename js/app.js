@@ -53,37 +53,12 @@ const CONT = { EU: 'Europa', AS: 'Azië', AF: 'Afrika', NA: 'Noord-Amerika', SA:
 const NL_NAMES = { Lissabon: ['Lisbon', 'PT'], Parijs: ['Paris', 'FR'], Londen: ['London', 'GB'], Wenen: ['Vienna', 'AT'], Praag: ['Prague', 'CZ'], Berlijn: ['Berlin', 'DE'], Keulen: ['Köln', 'DE'], Kopenhagen: ['Copenhagen', 'DK'], Athene: ['Athens', 'GR'], 'Venetië': ['Venice', 'IT'], Milaan: ['Milan', 'IT'], Napels: ['Naples', 'IT'], Turijn: ['Turin', 'IT'], Genua: ['Genoa', 'IT'], 'München': ['Munich', 'DE'], Neurenberg: ['Nürnberg', 'DE'], Brussel: ['Brussels', 'BE'], Luik: ['Liège', 'BE'], Boedapest: ['Budapest', 'HU'], Boekarest: ['Bucharest', 'RO'], Warschau: ['Warsaw', 'PL'], Krakau: ['Kraków', 'PL'], Moskou: ['Moscow', 'RU'], 'Sint-Petersburg': ['Saint Petersburg', 'RU'], Istanboel: ['Istanbul', 'TR'], 'Caïro': ['Cairo', 'EG'], Kaapstad: ['Cape Town', 'ZA'], Peking: ['Beijing', 'CN'], Tokio: ['Tokyo', 'JP'], 'Mexico-Stad': ['Mexico City', 'MX'], Rijsel: ['Lille', 'FR'], Straatsburg: ['Strasbourg', 'FR'], Belgrado: ['Belgrade', 'RS'], Kiev: ['Kyiv', 'UA'], Jeruzalem: ['Jerusalem', 'IL'], 'Nieuw-Delhi': ['New Delhi', 'IN'], 'Den Haag': ['The Hague', 'NL'], Aken: ['Aachen', 'DE'], Frankfurt: ['Frankfurt am Main', 'DE'], Bazel: ['Basel', 'CH'], Seoel: ['Seoul', 'KR'], Sjanghai: ['Shanghai', 'CN'], Hongkong: ['Hong Kong', 'HK'], Marrakech: ['Marrakesh', 'MA'], Bagdad: ['Baghdad', 'IQ'], Teheran: ['Tehran', 'IR'] };
 const NL_BY_KEY = new Map(Object.entries(NL_NAMES).map(([nl, [n, cc]]) => [n + '|' + cc, nl]));
 
-// Voorbeelden: alleen te zien zolang er nog niets is toegevoegd; ze worden nooit bewaard.
-const EXAMPLES = {
-  trips: [
-    { id: 'ex1', home: false, status: 'done', name: 'Rondreis Portugal', start: '2023-05-12', end: '2023-05-21', note: '', stops: [
-      { id: 'a', name: 'Amsterdam', cc: 'NL', lat: 52.374, lng: 4.89, nights: 0 },
-      { id: 'b', name: 'Lissabon', cc: 'PT', lat: 38.717, lng: -9.133, nights: 4, via: 'vlucht' },
-      { id: 'c', name: 'Porto', cc: 'PT', lat: 41.15, lng: -8.611, nights: 3, via: 'trein' },
-      { id: 'd', name: 'Faro', cc: 'PT', lat: 37.019, lng: -7.927, nights: 2, via: 'auto' }] },
-    { id: 'ex2', home: false, status: 'done', name: 'Weekend Rome', start: '2022-10-07', end: '2022-10-10', note: '', stops: [
-      { id: 'a', name: 'Amsterdam', cc: 'NL', lat: 52.374, lng: 4.89, nights: 0 },
-      { id: 'b', name: 'Rome', cc: 'IT', lat: 41.892, lng: 12.511, nights: 3, via: 'vlucht' }] },
-    { id: 'ex3', home: false, status: 'plan', name: 'Japan in de lente', start: '2027-04-02', end: '2027-04-16', note: '', stops: [
-      { id: 'a', name: 'Amsterdam', cc: 'NL', lat: 52.374, lng: 4.89, nights: 0 },
-      { id: 'b', name: 'Tokio', cc: 'JP', lat: 35.69, lng: 139.692, nights: 6, via: 'vlucht' },
-      { id: 'c', name: 'Kyoto', cc: 'JP', lat: 35.021, lng: 135.754, nights: 5, via: 'trein' },
-      { id: 'd', name: 'Osaka', cc: 'JP', lat: 34.694, lng: 135.502, nights: 3, via: 'trein' }] },
-  ],
-  wishes: [
-    { id: 'ew1', name: 'El Calafate', cc: 'AR', lat: -50.341, lng: -72.277, season: 'winter', note: 'Gletsjers van Patagonië' },
-    { id: 'ew2', name: 'Kaapstad', cc: 'ZA', lat: -33.926, lng: 18.423, season: '', note: '' },
-    { id: 'ew3', name: 'Reykjavik', cc: 'IS', lat: 64.135, lng: -21.895, season: 'winter', note: 'Noorderlicht' },
-  ],
-};
-
 let world, globe, store, cities = null, cityNorm = null, regions = null, regionLands = new Set();
 let state = { trips: [], wishes: [], settings: {} };
 let status = { ready: false, note: '' };
 const ui = { tab: 'trips', layers: { done: true, plan: true, wish: true }, size: 'half', editing: null, play: null, tap: null };
 
-const isExample = () => status.ready && !state.trips.length && !state.wishes.length;
-const shown = () => (isExample() ? EXAMPLES : state);
+const isEmpty = () => !state.trips.length && !state.wishes.length;
 const home = () => (state.settings && state.settings.home) || null;
 const regionsOn = () => !!(state.settings && state.settings.regions);
 const eur = new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
@@ -225,7 +200,7 @@ function arc(a, b, via) {
 }
 function syncGlobe() {
   if (!globe) return;
-  const src = shown(), ed = ui.editing, p = ui.play;
+  const src = state, ed = ui.editing, p = ui.play;
   const pins = [], arcs = [], fills = new Map();
   let trips = src.trips;
   if (ed && ed.type === 'trip') { trips = trips.filter(t => t.id !== ed.item.id); trips.push(ed.item); }
@@ -253,7 +228,7 @@ function syncGlobe() {
     for (let i = 0; i < nPts - 1; i++) { const l = w.legs[i]; arcs.push({ kind, dim, via: l.via, pts: arc(l.a, l.b, l.via) }); }
     if (partial >= 0) { const l = w.legs[partial]; arcs.push({ kind, via: l.via, pts: arc(l.a, l.b, l.via), progress: p.t }); }
   }
-  const h0 = !isExample() && home();
+  const h0 = home();
   if (h0) { pins.push({ kind: 'home', lat: h0.lat, lng: h0.lng, label: ed || p ? '' : 'Thuis', dim: false, ref: { type: 'home' } }); land(h0, 'done'); }
   if (!p && ui.layers.wish) {
     let wishes = src.wishes;
@@ -338,7 +313,6 @@ function toast(msg) {
 function renderTop() {
   const s = $('summary');
   if (!status.ready) s.textContent = 'Je reizen worden opgehaald';
-  else if (isExample()) s.textContent = 'Voorbeeldreizen';
   else {
     const t = totals(), n = t.cc.size;
     s.textContent = n ? `${n} ${n === 1 ? 'land' : 'landen'} · ${nf.format(Math.round(t.dist))} km samen` : 'Nog geen afgeronde reis';
@@ -349,19 +323,19 @@ function renderTop() {
   note.hidden = !status.note; note.textContent = status.note;
 }
 function mark(kind) { return h('i', { class: 'mk mk-' + kind }); }
-function tripRow(t, ex) {
+function tripRow(t) {
   return h('li', {}, h('button', { class: 'row', type: 'button', onclick: () => openTrip(t) },
     mark(t.status === 'done' ? 'done' : 'plan'),
-    h('span', {}, h('b', {}, t.name || 'Naamloze reis', ex && h('span', { class: 'pill ex' }, 'Voorbeeld')), h('span', { class: 'sub' }, factLine(t))),
+    h('span', {}, h('b', {}, t.name || 'Naamloze reis'), h('span', { class: 'sub' }, factLine(t))),
     h('span', { class: 'when' }, when(t))));
 }
 function renderTrips(view) {
-  const src = shown(), ex = isExample();
+  const src = state;
   const byDate = (a, b) => (a.start || '9999').localeCompare(b.start || '9999');
   const plan = src.trips.filter(t => t.status !== 'done').sort(byDate);
   const done = src.trips.filter(t => t.status === 'done').sort((a, b) => byDate(b, a));
-  if (ex) view.append(h('div', { class: 'banner' }, h('b', {}, 'Dit zijn voorbeelden'), 'Ze verdwijnen zodra je je eerste reis of droom toevoegt.'));
-  const nx = !ex && nextTrip();
+  if (isEmpty()) view.append(h('div', { class: 'banner' }, h('b', {}, 'Jullie bol is nog leeg'), 'Voeg een reis toe die jullie al maakten, plan een nieuwe, of tik op de bol om een plek te prikken.'));
+  const nx = nextTrip();
   if (nx) view.append(h('button', { class: 'count', type: 'button', onclick: () => openTrip(nx.t) },
     h('span', { class: 'v' }, nx.d === 0 ? 'Vandaag' : String(nx.d)),
     h('span', {}, nx.d === 0 ? 'vertrekken jullie: ' : nx.d === 1 ? 'dag tot ' : 'dagen tot ', h('b', {}, nx.t.name || 'de volgende reis'))));
@@ -369,13 +343,12 @@ function renderTrips(view) {
     h('button', { class: 'btn primary', type: 'button', id: 'new-done', disabled: !status.ready, onclick: () => openTrip(null, 'done') }, icon('plus'), 'Reis toevoegen'),
     h('button', { class: 'btn', type: 'button', id: 'new-plan', disabled: !status.ready, onclick: () => openTrip(null, 'plan') }, icon('plus'), 'Reis plannen')));
   view.append(h('div', { class: 'group-h' }, h('h2', {}, 'Gepland'), h('span', {}, plan.length ? String(plan.length) : '')));
-  view.append(plan.length ? h('ul', { class: 'rows' }, plan.map(t => tripRow(t, ex))) : h('p', { class: 'empty' }, 'Nog niets gepland. Begin een reis of maak er een van een droom.'));
+  view.append(plan.length ? h('ul', { class: 'rows' }, plan.map(t => tripRow(t))) : h('p', { class: 'empty' }, 'Nog niets gepland. Begin een reis of maak er een van een droom.'));
   view.append(h('div', { class: 'group-h' }, h('h2', {}, 'Geweest'), h('span', {}, done.length ? String(done.length) : '')));
-  view.append(done.length ? h('ul', { class: 'rows' }, done.map(t => tripRow(t, ex))) : h('p', { class: 'empty' }, 'Hier komen de reizen die jullie hebben gemaakt.'));
+  view.append(done.length ? h('ul', { class: 'rows' }, done.map(t => tripRow(t))) : h('p', { class: 'empty' }, 'Hier komen de reizen die jullie hebben gemaakt.'));
 }
 function renderWishes(view) {
-  const src = shown(), ex = isExample();
-  if (ex) view.append(h('div', { class: 'banner' }, h('b', {}, 'Dit zijn voorbeelden'), 'Ze verdwijnen zodra je je eerste reis of droom toevoegt.'));
+  const src = state;
   view.append(h('div', { class: 'add-row' }, h('button', { class: 'btn primary', type: 'button', id: 'new-wish', disabled: !status.ready,
     onclick: () => pickPlace('Waar wil je heen?', place => openWish({ id: uid('w'), ...place, season: '', note: '' }, true)) }, icon('plus'), 'Droomplek toevoegen')));
   view.append(h('p', { class: 'hint' }, 'Je kunt ook op de bol tikken om een plek te prikken.'));
@@ -384,11 +357,11 @@ function renderWishes(view) {
   const list = [...src.wishes].sort((a, b) => a.name.localeCompare(b.name, 'nl'));
   view.append(h('ul', { class: 'rows' }, list.map(w => h('li', {}, h('button', { class: 'row', type: 'button', onclick: () => openWish(w) },
     mark('wish'),
-    h('span', {}, h('b', {}, w.name, ex && h('span', { class: 'pill ex' }, 'Voorbeeld')), h('span', { class: 'sub' }, [countryName(w.cc), w.note].filter(Boolean).join(' · '))),
+    h('span', {}, h('b', {}, w.name), h('span', { class: 'sub' }, [countryName(w.cc), w.note].filter(Boolean).join(' · '))),
     h('span', { class: 'when' }, w.season ? SEASONS.find(s => s[0] === w.season)[1] : ''))))));
 }
 function renderStats(view) {
-  if (isExample()) return view.append(h('p', { class: 'empty' }, 'Hier komen jullie cijfers zodra je een reis hebt toegevoegd: landen, kilometers, nachten en hoeveel van de wereld jullie hebben gezien.'));
+  if (isEmpty() && !home()) return view.append(h('p', { class: 'empty' }, 'Hier komen jullie cijfers zodra je een reis hebt toegevoegd: landen, kilometers, nachten en hoeveel van de wereld jullie hebben gezien.'));
   const t = totals(), fig = (v, k) => h('div', { class: 'fig' }, h('div', { class: 'v' }, v), h('div', { class: 'k' }, k));
   const pct = (t.cc.size / 195) * 100;
   view.append(h('div', { class: 'figures' },
@@ -462,7 +435,6 @@ function editorTop(...right) {
 }
 
 function openTrip(trip, statusNew) {
-  if (trip && isExample()) { fitPlaces(trip.stops); if (!wide()) setSize('half'); return toast('Dit is een voorbeeld. Voeg je eigen reis toe om te beginnen.'); }
   stopPlay();
   const item = trip ? structuredClone(trip) : { id: uid('t'), name: '', status: statusNew || 'plan', start: '', end: '', note: '', stops: [] };
   item.todos ||= []; item.costs ||= [];
@@ -645,7 +617,6 @@ function renderCosts() {
 }
 
 function openWish(wish, isNew) {
-  if (!isNew && isExample()) { globe.flyTo(wish.lat, wish.lng, 3.5); if (!wide()) setSize('half'); return toast('Dit is een voorbeeld. Voeg je eigen droomplek toe om te beginnen.'); }
   stopPlay();
   const item = structuredClone(wish);
   ui.editing = { type: 'wish', item, saved: !isNew, dirty: !!isNew };
@@ -776,7 +747,7 @@ function onTap(g, country) {
 }
 function onPin(pin) {
   if (ui.play || !pin.ref) return;
-  const src = shown();
+  const src = state;
   if (pin.ref.type === 'home') return openSettings();
   if (pin.ref.type === 'wish') {
     if (ui.editing && ui.editing.type === 'wish' && ui.editing.item.id === pin.ref.id) return;
@@ -801,7 +772,7 @@ function onPin(pin) {
 
 // ---------- tijdlijn
 function startPlay() {
-  const trips = shown().trips.filter(t => t.status === 'done' && t.stops.length).sort((a, b) => (a.start || '9999').localeCompare(b.start || '9999')).map(t => ({ ...t, _w: way(t) }));
+  const trips = state.trips.filter(t => t.status === 'done' && t.stops.length).sort((a, b) => (a.start || '9999').localeCompare(b.start || '9999')).map(t => ({ ...t, _w: way(t) }));
   if (!trips.length) return toast('Er is nog geen afgeronde reis om af te spelen.');
   if (ui.editing) closeEditor();
   $('tapcard').hidden = true; ui.tap = null;
@@ -950,7 +921,7 @@ function openSettings() {
       } catch { saveFailed(); }
     });
   } });
-  const save = h('button', { class: 'btn', type: 'button', id: 'backup-save', disabled: !ok || isExample(), onclick: async () => {
+  const save = h('button', { class: 'btn', type: 'button', id: 'backup-save', disabled: !ok || isEmpty(), onclick: async () => {
     let json = '';
     try {
       json = await backupJSON();

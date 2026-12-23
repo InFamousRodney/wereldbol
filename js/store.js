@@ -104,6 +104,6 @@ export async function openStore(onChange) {
   }
   let db = null;
   try { db = await self.claude.use('db'); } catch {}
-  if (!db) return localStore(onChange, 'Je reizen worden alleen in deze browser bewaard. Maak af en toe een back-up.');
+  if (!db) return localStore(onChange, 'De opslag van deze pagina is nu niet bereikbaar, dus je ziet je bewaarde reizen niet. Sluit de pagina en open hem opnieuw. Wat je nu toevoegt, staat alleen in deze browser.');
   return dbStore(db, onChange);
 }

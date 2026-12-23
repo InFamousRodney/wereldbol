@@ -1,5 +1,5 @@
 // Bewaart de app op het toestel zodat hij ook zonder internet opent.
-const CACHE = 'wereldbol-v4';
+const CACHE = 'wereldbol-v5';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'js/app.js', 'js/globe.js', 'js/geo.js', 'js/store.js', 'js/config.js', 'js/sync.js', 'vendor/firebase-app.js', 'vendor/firebase-firestore.js',
   'vendor/topojson-client.min.js', 'vendor/earcut.min.js', 'data/world.json', 'data/cities.json', 'data/regions.json', 'icons/icon-192.png', 'icons/icon-180.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
