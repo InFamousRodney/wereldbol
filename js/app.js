@@ -464,6 +464,8 @@ function persist(force) {
   const it = ed.item;
   if (ed.type === 'trip' && !it.name.trim() && !it.stops.length) { ed.dirty = false; return; }
   ed.dirty = false;
+  // geen naam ingevuld: noem de reis naar de route, zodat hij in de lijst herkenbaar is
+  if (ed.type === 'trip' && !it.name.trim()) { it.name = autoName(it); const el = $('trip-name'); if (el && document.activeElement !== el) el.value = it.name; }
   // velden waar de ander tegelijk aan zat, blijven zoals de ander ze bewaarde tot je zelf kiest
   const out = structuredClone(it);
   if (ed.clash) for (const [k, v] of Object.entries(ed.clash)) { if (v === undefined) delete out[k]; else out[k] = structuredClone(v); }
@@ -499,6 +501,17 @@ function field(label, control, full) {
   control.id ||= uid('f');
   return h('div', { class: 'field' + (full ? ' full' : '') }, h('label', { for: control.id }, label), control);
 }
+// Naam voorstellen uit de route, voor wie het naamveld leeg laat.
+function autoName(item) {
+  const stops = item.stops || [], lands = countries(new Set(stops.map(x => x.cc).filter(Boolean)));
+  if (!stops.length) return '';
+  if (stops.length === 1) return stops[0].name || lands[0] || '';
+  if (lands.length === 1) return lands[0];
+  if (lands.length === 2) return `${lands[0]} en ${lands[1]}`;
+  return lands.length ? `${lands[0]} en verder` : stops[0].name || '';
+}
+const namePlaceholder = item => (autoName(item) ? `Bijvoorbeeld: ${autoName(item)}` : 'Bijvoorbeeld: Rondreis Portugal');
+
 // ---------- nieuw: pas toevoegen na Bewaar
 const hasContent = ed => (ed.type === 'trip' ? !!(ed.item.name.trim() || ed.item.stops.length) : true);
 function draftTop() {
@@ -758,7 +771,7 @@ function openTrip(trip, statusNew) {
       for (const b of e.currentTarget.parentElement.children) b.setAttribute('aria-pressed', String(b === e.currentTarget));
       touch();
     } }, mark(v), l)));
-  const name = h('input', { class: 'title-in', id: 'trip-name', placeholder: 'Naam van de reis', value: item.name, 'aria-label': 'Naam van de reis', autocomplete: 'off', oninput: e => { item.name = e.target.value; touch(); } });
+  const name = h('input', { class: 'title-in', id: 'trip-name', placeholder: namePlaceholder(item), maxlength: '120', value: item.name, 'aria-label': 'Naam van de reis', autocomplete: 'off', oninput: e => { item.name = e.target.value; touch(); } });
   const start = h('input', { type: 'date', id: 'trip-start', value: item.start, onchange: e => { item.start = e.target.value; touch(); } });
   const end = h('input', { type: 'date', id: 'trip-end', value: item.end, onchange: e => { item.end = e.target.value; touch(); } });
   const note = h('textarea', { id: 'trip-note', placeholder: 'Tips, adressen, wat je niet wilt vergeten', oninput: e => { item.note = e.target.value; touch(); } });
@@ -769,7 +782,7 @@ function openTrip(trip, statusNew) {
   const lists = [section('sec-todo', 'Nog regelen', h('div', { id: 'list-todo' })), section('sec-pack', 'Inpakken', h('div', { id: 'list-pack' })), section('sec-cost', 'Budget', h('div', { id: 'list-cost' }))];
   if (planFirst && item.todos.some(x => x.list === 'todo' && !x.done)) lists[0].open = true;
   ed.replaceChildren(
-    ...(trip ? [editorTop(seg)] : [draftTop(), h('div', { class: 'ed-row' }, seg)]), name,
+    ...(trip ? [editorTop(seg)] : [draftTop(), h('div', { class: 'ed-row' }, seg)]), h('div', { class: 'name-field' }, field('Naam van de reis', name, true)),
     h('div', { class: 'fields' }, field('Van', start), field('Tot', end)),
     ...(planFirst ? lists : []),
     h('div', { class: 'group-h' }, h('h2', {}, 'Route')),
@@ -800,6 +813,7 @@ function addStop(place) {
   touch(true); fitPlaces(way(ed.item).pts);
 }
 function updateTotals() {
+  const nm = $('trip-name'); if (nm && ui.editing && ui.editing.type === 'trip') nm.placeholder = namePlaceholder(ui.editing.item);
   const ed = ui.editing, f = tripFacts(ed.item), el = $('trip-totals');
   if (!el) return;
   el.textContent = f.w.legs.length ? `Totaal ${nf.format(Math.round(f.dist))} km · ${f.nights} ${f.nights === 1 ? 'nacht' : 'nachten'}${f.co2 >= 1 ? ` · ca. ${nf.format(Math.round(f.co2))} kg CO₂ per persoon` : ''}` : '';
@@ -1123,7 +1137,7 @@ function openWish(wish, isNew) {
   const plans = state.trips.filter(t => t.status !== 'done' && !tripOver(t));
   const target = h('select', { id: 'wish-target' }, h('option', { value: '' }, 'Een nieuwe reis'), plans.map(t => h('option', { value: t.id }, t.name || 'Naamloze reis')));
   $('editor').replaceChildren(
-    ...(isNew ? [draftTop(), h('div', { class: 'ed-row' }, h('span', { class: 'lbl' }, countryName(item.cc) || 'Droomplek'))] : [editorTop(h('span', { class: 'lbl', style: 'padding-right:8px' }, countryName(item.cc) || 'Droomplek'))]), name,
+    ...(isNew ? [draftTop(), h('div', { class: 'ed-row' }, h('span', { class: 'lbl' }, countryName(item.cc) || 'Droomplek'))] : [editorTop(h('span', { class: 'lbl', style: 'padding-right:8px' }, countryName(item.cc) || 'Droomplek'))]), h('div', { class: 'name-field' }, field('Naam van de plek', name, true)),
     h('div', { class: 'fields' }, field('Beste tijd', season, true), field('Notitie', note, true)),
     h('div', { class: 'group-h' }, h('h2', {}, 'Er een reis van maken')),
     h('div', { class: 'fields' }, field('Toevoegen aan', target, true)),
