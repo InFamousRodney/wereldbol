@@ -773,7 +773,7 @@ function openTrip(trip, statusNew) {
     } }, mark(v), l)));
   const name = h('input', { class: 'title-in', id: 'trip-name', placeholder: namePlaceholder(item), maxlength: '120', value: item.name, 'aria-label': 'Naam van de reis', autocomplete: 'off', oninput: e => { item.name = e.target.value; touch(); } });
   const start = h('input', { type: 'date', id: 'trip-start', value: item.start, onchange: e => { item.start = e.target.value; touch(true); stopDates(true); } });
-  const end = h('input', { type: 'date', id: 'trip-end', value: item.end, onchange: e => { item.end = e.target.value; ui.editing.autoEnd = false; touch(); } });
+  const end = h('input', { type: 'date', id: 'trip-end', value: item.end, onchange: e => { item.end = e.target.value; ui.editing.autoEnd = false; touch(true); } });
   const note = h('textarea', { id: 'trip-note', placeholder: 'Tips, adressen, wat je niet wilt vergeten', oninput: e => { item.note = e.target.value; touch(); } });
   note.value = item.note || '';
   const section = (id, title, ...body) => h('details', { class: 'sec', id }, h('summary', {}, title, h('span', { class: 'cnt', id: id + '-cnt' })), ...body);
@@ -807,7 +807,7 @@ function addStop(place) {
   const ed = ui.editing;
   if (!ed || ed.type !== 'trip') return;
   const prev = ed.item.stops.at(-1);
-  const stop = { id: uid('s'), ...place, nights: 1, note: '' };
+  const stop = { id: uid('s'), ...place, nights: 1, auto: true, note: '' };
   if (prev) stop.via = guess(prev, place);
   ed.item.stops.push(stop); ed.stopId = stop.id;
   touch(true); fitPlaces(way(ed.item).pts);
@@ -849,8 +849,8 @@ function renderStops() {
     const open = ed.open.has(s.id), nPh = (s.photos || []).length, hasStay = !!(s.stayName || s.stayAddr || s.stayCode || s.stayLink);
     const moreLabel = live ? (hasStay ? `Verblijf: ${s.stayName || s.stayAddr || 'ingevuld'}` : 'Verblijf en boeking')
       : [hasStay && 'verblijf', s.story && 'verhaal', nPh && `${nPh} ${nPh === 1 ? 'foto' : "foto's"}`].filter(Boolean).join(' · ') || "Verblijf, verhaal en foto's";
-    const nights = h('input', { type: 'number', id: `nights-${s.id}`, min: '0', max: '365', inputmode: 'numeric', value: String(s.nights ?? 0), 'aria-label': `Nachten in ${s.name}`, oninput: e => { s.nights = Math.max(0, Math.min(365, Math.round(+e.target.value || 0))); touch(); stopDates(true); } });
-    const step = d => { s.nights = Math.max(0, Math.min(365, (+s.nights || 0) + d)); nights.value = String(s.nights); touch(); stopDates(true); };
+    const nights = h('input', { type: 'number', id: `nights-${s.id}`, min: '0', max: '365', inputmode: 'numeric', value: String(s.nights ?? 0), 'aria-label': `Nachten in ${s.name}`, oninput: e => { s.nights = Math.max(0, Math.min(365, Math.round(+e.target.value || 0))); delete s.auto; touch(); stopDates(true); } });
+    const step = d => { s.nights = Math.max(0, Math.min(365, (+s.nights || 0) + d)); delete s.auto; nights.value = String(s.nights); touch(); stopDates(true); };
     const fav = h('button', { class: 'fav-s', type: 'button', id: `fav-${s.id}`, 'aria-pressed': String(!!s.fav), 'aria-label': `${s.name} is een favoriete plek`, title: 'Favoriete plek', onclick: () => { s.fav = !s.fav; fav.setAttribute('aria-pressed', String(s.fav)); touch(); } }, icon('star'));
     list.append(h('li', { class: 'stop' },
       h('span', { class: 'n' }, String(i + 1)),
@@ -870,7 +870,7 @@ function renderStops() {
           h('button', { type: 'button', 'aria-label': `Een nacht minder in ${s.name}`, onclick: () => step(-1) }, '−'),
           nights,
           h('button', { type: 'button', 'aria-label': `Een nacht meer in ${s.name}`, onclick: () => step(1) }, '+')),
-        h('span', { class: 'nl' }, 'nachten'),
+        h('span', { class: 'nl' }, 'nachten', h('span', { class: 'auto', id: `auto-${s.id}` })),
         fav),
       live && h('div', { class: 'inline' }, storyBox(s), photoGrid(s)),
       h('div', { class: 'more' },
@@ -883,6 +883,23 @@ function renderStops() {
 // Datum per plek: begindatum plus de nachten ervoor. Met fill ook de einddatum, zolang je die niet zelf koos.
 function stopDates(fill) {
   const ed = ui.editing, it = ed.item;
+  // Staan beide datums vast, dan volgen de nachten daaruit: plekken waar je zelf niets koos, delen wat overblijft.
+  const fixed = DATE.test(it.start || '') && DATE.test(it.end || '') && it.end >= it.start && !ed.autoEnd;
+  const total = fixed ? Math.round((dayOf(it.end) - dayOf(it.start)) / DAY) : 0;
+  if (fixed) {
+    const autos = it.stops.filter(x => x.auto), rest = Math.max(0, total - it.stops.reduce((a, x) => a + (x.auto ? 0 : +x.nights || 0), 0));
+    autos.forEach((x, i) => { x.nights = Math.floor(rest / autos.length) + (i < rest % autos.length ? 1 : 0); });
+  }
+  for (const x of it.stops) {
+    const inp = $('nights-' + x.id), lab = $('auto-' + x.id);
+    if (inp && document.activeElement !== inp) inp.value = String(x.nights ?? 0);
+    if (lab) lab.textContent = fixed && x.auto ? 'uit de datums' : '';
+  }
+  const sum = it.stops.reduce((a, x) => a + (+x.nights || 0), 0), old = $('nights-hint');
+  if (old) old.remove();
+  if (fixed && it.stops.length && sum !== total && $('stops')) $('stops').after(h('div', { class: 'banner clash', id: 'nights-hint' },
+    `De nachten tellen op tot ${sum}, maar tussen de datums zitten er ${total}.`,
+    h('div', { class: 'add-row' }, h('button', { class: 'btn', type: 'button', id: 'nights-fix', onclick: () => { for (const x of it.stops) x.auto = true; touch(true); } }, 'Verdeel de nachten over de datums'))));
   let day = DATE.test(it.start || '') ? dayOf(it.start) : null;
   for (const s of it.stops) {
     const el = $('dates-' + s.id), n = +s.nights || 0;
@@ -1390,7 +1407,7 @@ function readBackup(text) {
       home: t.home !== false, ...(isVia(t.backVia) ? { backVia: t.backVia } : {}), ...(str(t.backNote, 80) ? { backNote: str(t.backNote, 80) } : {}), people: Math.round(num(t.people || 2, 1, 20)),
       todos: arr(t.todos).slice(0, 300).map(c => ({ id: uid('c'), list: c.list === 'pack' ? 'pack' : 'todo', text: str(c.text, 200), done: !!c.done, ...(c.who === 0 || c.who === 1 ? { who: c.who } : {}), ...(DATE.test(c.due) ? { due: c.due } : {}) })),
       costs: arr(t.costs).slice(0, 300).map(c => ({ id: uid('k'), label: str(c.label, 120), amount: num(c.amount, 0, 1e7), ...(c.by === 0 || c.by === 1 ? { by: c.by } : {}) })),
-      stops: arr(t.stops).slice(0, 200).map(s => ({ id: uid('s'), ...cleanPlace(s), nights: Math.round(num(s.nights, 0, 365)), ...(isVia(s.via) ? { via: s.via } : {}), ...Object.fromEntries([['viaNote', 80], ['stayName', 120], ['stayAddr', 200], ['stayCode', 60], ['stayLink', 500]].filter(([k]) => str(s[k], 1)).map(([k, n]) => [k, str(s[k], n)])), note: str(s.note, 2000), story: str(s.story, 5000), fav: !!s.fav, photos: arr(s.photos).filter(x => typeof x === 'string' && photos[x]).slice(0, 50) })) })),
+      stops: arr(t.stops).slice(0, 200).map(s => ({ id: uid('s'), ...cleanPlace(s), nights: Math.round(num(s.nights, 0, 365)), ...(isVia(s.via) ? { via: s.via } : {}), ...(s.auto ? { auto: true } : {}), ...Object.fromEntries([['viaNote', 80], ['stayName', 120], ['stayAddr', 200], ['stayCode', 60], ['stayLink', 500]].filter(([k]) => str(s[k], 1)).map(([k, n]) => [k, str(s[k], n)])), note: str(s.note, 2000), story: str(s.story, 5000), fav: !!s.fav, photos: arr(s.photos).filter(x => typeof x === 'string' && photos[x]).slice(0, 50) })) })),
     wishes: d.wishes.slice(0, 2000).map(w => ({ id: uid('w'), ...cleanPlace(w), season: SEASONS.some(s => s[0] === w.season) ? w.season : '', note: str(w.note, 2000) })),
   };
 }
