@@ -633,6 +633,7 @@ function openTrip(trip, statusNew) {
   stopPlay(); ui.reading = null;
   const item = trip ? structuredClone(trip) : { id: uid('t'), name: '', status: statusNew || 'plan', start: '', end: '', note: '', stops: [] };
   item.todos ||= []; item.costs ||= [];
+  if (!trip) addPack(item, basePack());
   ui.editing = { type: 'trip', item, saved: !!trip, draft: !trip, seen: !!trip, base: trip ? structuredClone(item) : null, dirty: false, stopId: null, open: new Set() };
   const ed = $('editor');
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Status van de reis' },
@@ -890,7 +891,41 @@ function renderChecks(kind) {
       h('input', { type: 'checkbox', id: `chk-${r.id}`, checked: r.done, 'aria-label': r.text, onchange: e => { r.done = e.target.checked; touch(); renderChecks(kind); } }),
       h('input', { id: `txt-${r.id}`, value: r.text, 'aria-label': 'Tekst', autocomplete: 'off', oninput: e => { r.text = e.target.value; touch(); } }),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': `Verwijder ${r.text}`, onclick: () => { item.todos = item.todos.filter(x => x !== r); touch(); renderChecks(kind); } }, icon('x')))),
-    h('div', { class: 'crow new' }, add, h('button', { class: 'btn quiet', type: 'button', id: `add-${kind}`, onclick: push }, 'Voeg toe')));
+    h('div', { class: 'crow new' }, add, h('button', { class: 'btn quiet', type: 'button', id: `add-${kind}`, onclick: push }, 'Voeg toe')),
+    kind === 'pack' && packSources(item).length ? h('button', { class: 'btn quiet wide', type: 'button', id: 'pack-copy', onclick: () => packPick(item) }, 'Neem over van een eerdere reis') : '',
+    kind === 'pack' && rows.length ? h('button', { class: 'btn quiet wide', type: 'button', id: 'pack-base', onclick: () => {
+      const list = rows.map(r => r.text.trim()).filter(Boolean), save = () => { setSettings({ pack: list }); renderChecks('pack'); toast('Dit is nu jullie basislijst voor nieuwe reizen.'); };
+      if (basePack().length) confirmBox('Basislijst vervangen?', `De basislijst heeft nu ${basePack().length} ${basePack().length === 1 ? 'ding' : 'dingen'}. Die wordt vervangen door deze lijst.`, 'Vervang', save); else save();
+    } }, 'Maak dit de basislijst') : '');
+}
+// ---------- inpaklijst hergebruiken: de basislijst uit Instellingen of de lijst van een eerdere reis
+const basePack = () => (Array.isArray(state.settings.pack) ? state.settings.pack.filter(x => typeof x === 'string' && x.trim()) : []);
+const packKey = t => norm(t);
+function packSources(item) {
+  const out = [], base = basePack();
+  if (base.length) out.push({ id: 'base', name: 'Basislijst', sub: '', list: base });
+  for (const t of [...state.trips].sort((a, b) => (b.start || '').localeCompare(a.start || ''))) {
+    if (t.id === item.id) continue;
+    const list = (t.todos || []).filter(x => x.list === 'pack' && (x.text || '').trim()).map(x => x.text.trim());
+    if (list.length) out.push({ id: t.id, name: t.name || 'Naamloze reis', sub: when(t), list });
+  }
+  return out;
+}
+function addPack(item, list) {
+  const have = new Set(item.todos.filter(x => x.list === 'pack').map(x => packKey(x.text)));
+  let n = 0;
+  for (const text of list) { const k = packKey(text); if (!k || have.has(k)) continue; have.add(k); item.todos.push({ id: uid('c'), list: 'pack', text, done: false }); n++; }
+  return n;
+}
+function packPick(item) {
+  panel('Inpaklijst overnemen',
+    h('p', {}, 'Kies waar je de lijst van overneemt. Wat er al op staat, komt er niet dubbel in, en alles staat weer op niet ingepakt.'),
+    h('ul', { class: 'rows' }, packSources(item).map(src => h('li', {}, h('button', { class: 'row', type: 'button', onclick: () => {
+      const n = addPack(item, src.list);
+      closeModal();
+      if (n) { touch(); renderChecks('pack'); }
+      toast(n ? `${n} ${n === 1 ? 'ding' : 'dingen'} toegevoegd aan de inpaklijst.` : 'Alles van die lijst stond er al op.');
+    } }, h('span', {}, h('b', {}, src.name), h('span', { class: 'sub' }, [`${src.list.length} ${src.list.length === 1 ? 'ding' : 'dingen'}`, src.sub].filter(Boolean).join(' · '))))))));
 }
 function renderCosts() {
   const item = ui.editing.item, box = $('list-cost');
@@ -1138,7 +1173,7 @@ function readBackup(text) {
   const set = d.settings && typeof d.settings === 'object' ? d.settings : {};
   return {
     photos,
-    settings: { ...(set.home && typeof set.home === 'object' ? { home: cleanPlace(set.home) } : {}), regions: !!set.regions, names: set.names !== false },
+    settings: { ...(set.home && typeof set.home === 'object' ? { home: cleanPlace(set.home) } : {}), regions: !!set.regions, names: set.names !== false, ...(arr(set.pack).length ? { pack: arr(set.pack).slice(0, 300).map(x => str(x, 200).trim()).filter(Boolean) } : {}) },
     trips: d.trips.slice(0, 2000).map(t => ({ id: uid('t'), name: str(t.name, 120), status: t.status === 'done' ? 'done' : 'plan', start: DATE.test(t.start) ? t.start : '', end: DATE.test(t.end) ? t.end : '', note: str(t.note, 5000),
       home: t.home !== false, ...(isVia(t.backVia) ? { backVia: t.backVia } : {}), ...(str(t.backNote, 80) ? { backNote: str(t.backNote, 80) } : {}), people: Math.round(num(t.people || 2, 1, 20)),
       todos: arr(t.todos).slice(0, 300).map(c => ({ id: uid('c'), list: c.list === 'pack' ? 'pack' : 'todo', text: str(c.text, 200), done: !!c.done })),
@@ -1327,6 +1362,16 @@ function openSettings() {
     h('p', { class: 'hint' }, 'Het land krijgt dan een lichte tint en de regio waar jullie waren de volle kleur.'),
     h('div', { class: 'group-h' }, h('h2', {}, 'Landnamen')),
     h('label', { class: 'check', for: 'set-names' }, h('input', { type: 'checkbox', id: 'set-names', checked: state.settings.names !== false, disabled: !ok, onchange: e => setSettings({ names: e.target.checked }) }), 'Toon landnamen op de bol'),
+    h('div', { class: 'group-h' }, h('h2', {}, 'Inpaklijst')),
+    h('p', {}, 'Wat altijd mee moet. Elke nieuwe reis begint met deze lijst; bij een reis kun je hem aanvullen.'),
+    h('div', { class: 'fields' }, field('Basislijst, één ding per regel', (() => {
+      const ta = h('textarea', { id: 'set-pack', rows: '6', placeholder: 'Paspoorten\nOpladers\nMedicijnen', disabled: !ok, onchange: e => {
+        const list = [...new Set(e.target.value.split('\n').map(x => x.trim().slice(0, 200)).filter(Boolean))].slice(0, 300);
+        setSettings({ pack: list.length ? list : null }); toast(list.length ? `Basislijst bewaard: ${list.length} ${list.length === 1 ? 'ding' : 'dingen'}.` : 'De basislijst is leeg.');
+      } });
+      ta.value = basePack().join('\n');
+      return ta;
+    })(), true)),
     h('div', { class: 'group-h' }, h('h2', {}, 'Back-up')),
     h('p', {}, store.mode === 'db' ? 'Je reizen staan bij deze pagina in je Claude-account opgeslagen. Met een back-up heb je ze ook als los bestand.' : store.mode === 'sync' ? "Je reizen en foto's staan in jullie gedeelde bol. Met een back-up heb je ze ook als los bestand." : "Je reizen en foto's staan alleen op dit toestel. Bewaar af en toe een back-up, bijvoorbeeld in Bestanden of iCloud."),
     h('p', { class: 'hint', id: 'backup-last' }, backupLine()),
