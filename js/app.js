@@ -1752,14 +1752,22 @@ function openSettings() {
     let data;
     try { data = readBackup(await f.text()); } catch { msg.textContent = 'Dit bestand is geen back-up van de wereldbol. Kies het .json-bestand dat je eerder hebt bewaard.'; return; }
     const nPh = Object.keys(data.photos).length;
-    confirmBox('Back-up terugzetten?', `Het bestand bevat ${data.trips.length} ${data.trips.length === 1 ? 'reis' : 'reizen'}, ${data.wishes.length} ${data.wishes.length === 1 ? 'droomplek' : 'droomplekken'} en ${nPh} ${nPh === 1 ? 'foto' : "foto's"}. Alles wat er nu staat wordt hierdoor vervangen.`, 'Vervang alles', async () => {
+    const shared = store.mode === 'sync';
+    const replace = async () => {
       if (ui.editing) { ui.editing.dirty = false; closeEditor(); }
       try {
         if (store.photos) { await store.photos.clear(); photoURLs.clear(); for (const [id, url] of Object.entries(data.photos)) await store.photos.put(id, fromDataURL(url)); }
         else for (const t of data.trips) for (const s of t.stops) s.photos = [];
         await store.replaceAll(data); toast('De back-up is teruggezet.');
       } catch { saveFailed(); }
-    });
+    };
+    panel('Back-up terugzetten?',
+      h('p', {}, `Het bestand bevat ${data.trips.length} ${data.trips.length === 1 ? 'reis' : 'reizen'}, ${data.wishes.length} ${data.wishes.length === 1 ? 'droomplek' : 'droomplekken'} en ${nPh} ${nPh === 1 ? 'foto' : "foto's"}. Alles wat er nu staat wordt hierdoor vervangen${shared ? ', ook op de andere telefoon' : ''}. Dit kun je niet terugdraaien.`),
+      isEmpty() ? null : h('p', { class: 'hint' }, 'Twijfel je? Maak dan eerst een back-up van wat er nu staat.'),
+      h('div', { class: 'stack' },
+        isEmpty() ? null : h('button', { class: 'btn', type: 'button', id: 'restore-first', onclick: () => { goSettings('backup-save'); toast('Bewaar eerst een back-up en zet daarna het bestand terug.', 6000); } }, 'Eerst een back-up maken'),
+        h('button', { class: 'btn primary', type: 'button', id: 'confirm-yes', onclick: () => { closeModal(); replace(); } }, 'Vervang alles'),
+        h('button', { class: 'btn quiet', type: 'button', onclick: closeModal }, 'Annuleer')));
   } });
   const save = h('button', { class: 'btn', type: 'button', id: 'backup-save', disabled: !ok || isEmpty(), onclick: async () => {
     let json = '';
@@ -1770,6 +1778,22 @@ function openSettings() {
         if (!dl) throw new Error('geen');
         await dl.save({ filename, data: json });
       } else {
+        // Op een telefoon via het deelmenu (Bewaar in Bestanden): een gewone download werkt in een app op het beginscherm niet altijd.
+        const file = new File([json], filename, { type: 'application/json' });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          const share = async () => {
+            try { await navigator.share({ files: [file], title: 'Back-up van Onze wereldbol' }); return 'ok'; }
+            catch (err) { return err && err.name === 'AbortError' ? 'stop' : 'nee'; }
+          };
+          const done = () => { msg.textContent = 'De back-up is gedeeld of bewaard. Bewaar hem bijvoorbeeld in Bestanden of iCloud.'; lsSet(BACKUP_KEY, Date.now()); const bl = $('backup-last'); if (bl) bl.textContent = backupLine(); renderView(); };
+          const first = await share();
+          if (first === 'ok') return done();
+          if (first === 'stop') { msg.textContent = 'Bewaren is afgebroken. Er is geen back-up gemaakt.'; return; }
+          // het samenstellen duurde te lang voor één tik: het bestand staat klaar, tik nog één keer
+          msg.textContent = 'De back-up staat klaar. Tik op de knop hieronder om hem te bewaren.';
+          if (!$('backup-share')) msg.after(h('div', { class: 'stack' }, h('button', { class: 'btn primary', type: 'button', id: 'backup-share', onclick: async () => { const r = await share(); if (r === 'ok') { $('backup-share').parentElement.remove(); done(); } else if (r === 'nee') msg.textContent = 'Delen lukte niet op dit toestel.'; } }, 'Bewaar het bestand')));
+          return;
+        }
         const a = h('a', { href: URL.createObjectURL(new Blob([json], { type: 'application/json' })), download: filename });
         document.body.append(a); a.click(); a.remove();
       }
@@ -1790,7 +1814,7 @@ function openSettings() {
     h('p', {}, h0 ? `${h0.name}${countryName(h0.cc) ? ', ' + countryName(h0.cc) : ''}. Elke reis begint en eindigt hier, tenzij je dat bij een reis uitzet.` : 'Kies waar jullie wonen. Elke reis begint en eindigt dan thuis, met een eigen vervoermiddel voor de heenreis en de terugreis.'),
     h('div', { class: 'stack' },
       h('button', { class: 'btn' + (h0 ? '' : ' primary'), type: 'button', id: 'home-pick', disabled: !ok, onclick: () => pickPlace('Waar wonen jullie?', place => { setSettings({ home: place }); openSettings(); toast('Thuisbasis bewaard.'); }) }, icon('home'), h0 ? 'Andere thuisbasis kiezen' : 'Thuisbasis kiezen'),
-      h0 && h('button', { class: 'btn danger', type: 'button', id: 'home-clear', onclick: () => { setSettings({ home: null }); openSettings(); } }, 'Thuisbasis weghalen')),
+      h0 && h('button', { class: 'btn danger', type: 'button', id: 'home-clear', onclick: () => confirmBox('Thuisbasis weghalen?', 'De heen- en terugreis verdwijnen dan uit elke reis. De kilometers, de reistijd en de CO₂ van al jullie reizen worden daardoor lager.', 'Haal weg', () => { setSettings({ home: null }); openSettings(); toast('De thuisbasis is weggehaald.'); }) }, 'Thuisbasis weghalen')),
     h('div', { class: 'group-h' }, h('h2', {}, 'Reizigers')),
     h('p', {}, 'Jullie twee namen. Daarmee geef je bij een reis aan wie iets regelt en wie iets betaalde.'),
     h('div', { class: 'fields' }, ...[0, 1].map(i => field(`Naam ${i + 1}`, h('input', { id: `set-name-${i}`, 'data-next': i ? null : 'set-name-1', value: (Array.isArray(state.settings.people) && state.settings.people[i]) || '', maxlength: '30', autocomplete: 'off', disabled: !ok, onchange: () => {
@@ -1818,7 +1842,32 @@ function openSettings() {
     h('p', { class: 'hint', id: 'backup-last' }, backupLine()),
     h('div', { class: 'stack' }, save,
       h('button', { class: 'btn', type: 'button', id: 'backup-load', disabled: !ok, onclick: () => file.click() }, 'Zet een back-up terug'), file),
-    msg, h('div', { class: 'stack' }, document.createElement('claude-share')));
+    msg, h('div', { class: 'stack' }, document.createElement('claude-share')),
+    ...(self.claude && self.claude.use ? [] : [
+      h('div', { class: 'group-h' }, h('h2', {}, 'Over deze app')),
+      h('p', { id: 'app-version' }, appVersion ? `Versie ${appVersion}` : 'Versie onbekend'),
+      h('div', { class: 'stack' }, h('button', { class: 'btn', type: 'button', id: 'app-update', onclick: checkVersion }, 'Zoek naar een nieuwe versie'))]));
+}
+// Het versienummer staat op één plek: de naam van de opslag in sw.js.
+let appVersion = '';
+const readVersion = async fresh => { const t = await (await fetch('sw.js', fresh ? { cache: 'reload' } : {})).text(); return (/wereldbol-v(\d+)/.exec(t) || [])[1] || ''; };
+async function checkVersion() {
+  const btn = $('app-update');
+  if (btn) btn.disabled = true;
+  try {
+    const latest = await readVersion(true);
+    if (!latest) throw new Error('leeg');
+    if (latest === appVersion) toast(`Je hebt de nieuwste versie (${appVersion}).`);
+    else {
+      toast(`Versie ${latest} wordt geladen.`, 6000);
+      // alles vers ophalen, voorbij de tussenopslag van de browser, en dan opnieuw starten
+      await Promise.all(['./', 'index.html', 'js/app.js', 'js/globe.js', 'js/geo.js', 'js/store.js', 'js/sync.js', 'js/config.js'].map(f => fetch(f, { cache: 'reload' }).catch(() => {})));
+      try { const reg = await navigator.serviceWorker.getRegistration(); if (reg) reg.update().catch(() => {}); } catch {}
+      persist(true);
+      setTimeout(() => location.reload(), 600);
+    }
+  } catch { toast('Zoeken lukte niet. Is er verbinding met internet?'); }
+  if (btn) btn.disabled = false;
 }
 
 // ---------- start
@@ -1846,6 +1895,7 @@ async function boot() {
   addEventListener('pagehide', () => persist(true));
   document.addEventListener('visibilitychange', () => { if (document.hidden) persist(true); });
   renderView();
+  readVersion(false).then(v => { appVersion = v; }, () => {});
   let first = true;
   store = await openStore((s, st) => {
     state = { trips: [], wishes: [], settings: {}, ...s }; status = st;
