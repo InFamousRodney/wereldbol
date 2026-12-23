@@ -595,6 +595,7 @@ function cancelDraft() {
     ed.dirty = false; ed.clash = null; clearTimeout(saveT);
     if (ed.type === 'trip') for (const s of ed.item.stops) dropPhotos(s.photos);
     // was hij al bewaard omdat de app naar de achtergrond ging, dan gaat hij nu weer weg
+    ed.deleting = true;
     if (ed.saved) (ed.type === 'trip' ? store.deleteTrip(ed.item.id) : store.deleteWish(ed.item.id)).catch(saveFailed);
     closeEditor();
   };
@@ -610,7 +611,7 @@ const FIELD_NAMES = { name: 'de naam', start: 'de datums', end: 'de datums', not
 const clashNames = clash => [...new Set(Object.keys(clash).map(k => FIELD_NAMES[k] || 'een veld'))].join(' en ');
 function mergeRemote() {
   const ed = ui.editing;
-  if (!ed || !ed.saved || !status.ready) return;
+  if (!ed || !ed.saved || !status.ready || ed.deleting) return;
   const raw = (ed.type === 'trip' ? state.trips : state.wishes).find(x => x.id === ed.item.id);
   if (!raw) {
     if (!ed.seen) return; // net zelf bewaard en nog niet terug van de opslag
@@ -728,7 +729,7 @@ function renderReader(fresh) {
     (t.note || '').trim() ? h('p', { class: 'rd-story rd-note' }, t.note.trim()) : '',
     ...body,
     !t.stops.length ? h('p', { class: 'empty' }, 'Deze reis heeft nog geen plekken. Tik op Bewerk om de route toe te voegen.')
-      : !any ? h('p', { class: 'hint rd-tip' }, "Nog geen verhaal of foto's bij deze reis. Tik op Bewerk en open bij een plek \"Verhaal en foto's\".") : '');
+      : !any ? h('p', { class: 'hint rd-tip' }, "Nog geen verhaal of foto's bij deze reis. Tik op Bewerk; het verhaal en de foto's staan daar bij elke plek.") : '');
   ed.scrollTop = top;
 }
 
@@ -864,6 +865,7 @@ function openTrip(trip, statusNew) {
     !trip ? '' : h('div', { class: 'ed-foot' }, h('button', { class: 'btn danger', type: 'button', id: 'trip-delete', onclick: () => confirmBox('Reis verwijderen?', `${item.name || 'Deze reis'} en de route verdwijnen. Dit kun je niet terugdraaien.`, 'Verwijder reis', () => {
       const ed0 = ui.editing; ed0.dirty = false; ed0.clash = null; ed0.fromReader = false; clearTimeout(saveT);
       for (const s of item.stops) dropPhotos(s.photos);
+      ed0.deleting = true;
       if (ed0.saved) store.deleteTrip(item.id).catch(saveFailed);
       closeEditor();
     }) }, 'Verwijder reis')));
@@ -1275,6 +1277,7 @@ function openWish(wish, isNew) {
       const existing = state.trips.find(t => t.id === target.value);
       const ed0 = ui.editing; ed0.dirty = false; clearTimeout(saveT);
       // bij een nieuwe reis verdwijnt de droom pas als die reis ook echt bewaard is
+      ed0.deleting = true;
       if (ed0.saved && existing) store.deleteWish(item.id).catch(saveFailed);
       ui.editing = null; ui.tab = 'trips';
       openTrip(existing || null, 'plan');
@@ -1286,6 +1289,7 @@ function openWish(wish, isNew) {
     } }, 'Plan deze droom'))]),
     isNew ? '' : h('div', { class: 'ed-foot' }, h('button', { class: 'btn danger', type: 'button', id: 'wish-delete', onclick: () => {
       const ed0 = ui.editing; ed0.dirty = false; ed0.clash = null; clearTimeout(saveT);
+      ed0.deleting = true;
       if (ed0.saved) store.deleteWish(item.id).catch(saveFailed);
       closeEditor();
     } }, 'Verwijder droomplek')));
