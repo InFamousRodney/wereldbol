@@ -413,6 +413,28 @@ img.big { width: 100%; max-height: 62vh; object-fit: contain; border-radius: 10p
 .rd-stop.here { margin: 0 -8px; padding: 12px 8px 8px; border-radius: 12px; background: var(--plan-soft); }
 .rd-stop .rd-name .pill.now { background: var(--plan); color: var(--ink); }
 #rd-invite { margin-top: 12px; }
+#legend { min-width: 36px; justify-content: center; font-weight: 700; }
+.lg { display: flex; align-items: center; gap: 12px; }
+.lg-m { flex: none; width: 34px; display: grid; place-items: center; color: var(--ink); }
+.lg-m svg { width: 18px; height: 18px; }
+.lg-m .mk-done { box-shadow: 0 0 0 2px var(--been); background: var(--paper); }
+.lg-m .mk-plan { border-color: #d99a12; }
+.lg-m .mk-wish { background: #35b8a2; }
+.mk-now { border-radius: 50%; border: 2.5px solid var(--plan); box-shadow: 0 0 0 3px var(--paper), 0 0 0 5px var(--plan); }
+.lg-line { display: block; width: 30px; height: 0; border-top: 3px solid var(--ink); }
+.lg-line.dash { border-top: 3px dashed #d99a12; }
+.lg-line.fill { height: 14px; border: 0; border-radius: 4px; background: linear-gradient(90deg, var(--been) 55%, var(--been-soft) 55%); }
+#caption { pointer-events: none; }
+#caption .cap-acts { display: flex; justify-content: center; gap: 8px; margin-top: 12px; pointer-events: auto; }
+#caption .cap-photo { display: block; width: min(62vw, 260px); aspect-ratio: 4 / 3; object-fit: cover; border-radius: 12px; margin: 0 auto 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, .5); background: rgba(255, 246, 224, .1); }
+#caption .cap-story { font-size: 14px; line-height: 1.4; margin: 8px auto 0; max-width: 34ch; color: rgba(255, 246, 224, .9); }
+.rd-check .amt { flex: none; font-variant-numeric: tabular-nums; font-weight: 600; }
+div.rd-check { min-height: 36px; }
+.who-row { display: flex; align-items: center; gap: 10px; margin-top: 14px; font-size: 15px; }
+.who.mini { width: 24px; height: 24px; font-size: 11px; display: grid; place-items: center; pointer-events: none; }
+.who.mini::after { content: none; }
+#wish-link-open a { color: inherit; font-weight: 600; }
+.stack[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -435,6 +457,7 @@ img.big { width: 100%; max-height: 62vh; object-fit: contain; border-radius: 10p
     <button class="layer" type="button" data-layer="done" aria-pressed="true"><i class="mk mk-done"></i>Geweest</button>
     <button class="layer" type="button" data-layer="plan" aria-pressed="true"><i class="mk mk-plan"></i>Gepland</button>
     <button class="layer" type="button" data-layer="wish" aria-pressed="true"><i class="mk mk-wish"></i>Dromen</button>
+    <button class="layer" type="button" id="legend" aria-label="Uitleg van de tekens op de bol">?</button>
   </div>
 
   <div id="caption" hidden aria-live="polite"></div>
