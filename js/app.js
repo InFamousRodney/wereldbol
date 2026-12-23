@@ -619,7 +619,9 @@ function renderReader(fresh) {
   ed.replaceChildren(
     h('div', { class: 'ed-top' },
       h('button', { class: 'btn danger', type: 'button', id: 'rd-back', style: 'color:var(--ink)', onclick: closeReader }, icon('back'), 'Terug'),
-      h('button', { class: 'btn', type: 'button', id: 'rd-edit', onclick: () => { ui.reading = null; openTrip(t); ui.editing.fromReader = true; } }, 'Bewerk')),
+      h('div', { class: 'ed-acts' },
+        h('button', { class: 'btn', type: 'button', id: 'rd-share', onclick: () => shareTrip(t.id) }, 'Deel'),
+        h('button', { class: 'btn', type: 'button', id: 'rd-edit', onclick: () => { ui.reading = null; openTrip(t); ui.editing.fromReader = true; } }, 'Bewerk'))),
     h('h2', { class: 'rd-title' }, t.name || 'Naamloze reis'),
     h('p', { class: 'rd-when' }, when(t) || 'Zonder datum'),
     totalsLine ? h('p', { class: 'totals' }, totalsLine) : '',
@@ -628,6 +630,95 @@ function renderReader(fresh) {
     !t.stops.length ? h('p', { class: 'empty' }, 'Deze reis heeft nog geen plekken. Tik op Bewerk om de route toe te voegen.')
       : !any ? h('p', { class: 'hint rd-tip' }, "Nog geen verhaal of foto's bij deze reis. Tik op Bewerk en open bij een plek \"Verhaal en foto's\".") : '');
   ed.scrollTop = top;
+}
+
+// ---------- delen: één afbeelding van de reis, los van de database
+let sharing = false;
+async function shareTrip(id) {
+  if (sharing) return;
+  sharing = true;
+  toast('De afbeelding wordt gemaakt.', 8000);
+  try {
+    const t = state.trips.find(x => x.id === id);
+    if (!t) return;
+    const blob = await tripImage(t);
+    if (!blob) throw new Error('leeg');
+    const name = `wereldbol-${norm(t.name || 'reis').replace(/ /g, '-') || 'reis'}.jpg`, file = new File([blob], name, { type: 'image/jpeg' });
+    const url = URL.createObjectURL(blob), img = h('img', { class: 'big', alt: `Afbeelding van ${t.name || 'de reis'}`, src: url });
+    const can = !!(navigator.canShare && navigator.canShare({ files: [file] }));
+    $('toast').hidden = true;
+    panel('Deel deze reis', img,
+      h('p', { class: 'hint' }, 'Dit is een losse afbeelding. Wie hem krijgt, kan niet bij jullie bol.'),
+      h('div', { class: 'stack' },
+        can ? h('button', { class: 'btn primary', type: 'button', id: 'share-go', onclick: async () => { try { await navigator.share({ files: [file], title: t.name || 'Onze reis' }); } catch (err) { if (!err || err.name !== 'AbortError') toast('Delen lukte niet. Bewaar de afbeelding en deel hem zelf.'); } } }, 'Deel') : null,
+        h('a', { class: 'btn' + (can ? '' : ' primary'), id: 'share-save', href: url, download: name }, 'Bewaar afbeelding')));
+  } catch (err) { console.error(err); toast('De afbeelding maken lukte niet.'); }
+  finally { sharing = false; }
+}
+async function tripImage(t) {
+  const f = tripFacts(t), W = 1080, P = 64, CREAM = '#fff6e0', BG = '#0b1c26', GOLD = '#f2b93f';
+  if (globe && t.stops.length) fitPlaces(f.w.pts, 1);
+  await new Promise(r => setTimeout(r, 400));
+  try { await Promise.all([document.fonts.load('64px Gloock'), document.fonts.load('600 28px Figtree')]); } catch {}
+  const DISPLAY = '"Gloock", "Iowan Old Style", Georgia, serif', SANS = '"Figtree", system-ui, -apple-system, sans-serif';
+  // hooguit vier foto's: eerst één per plek, daarna de rest
+  const ids = [];
+  for (const s of t.stops) if ((s.photos || []).length) ids.push(s.photos[0]);
+  for (const s of t.stops) ids.push(...(s.photos || []).slice(1));
+  const imgs = [];
+  if (store.photos) for (const id of ids) {
+    if (imgs.length >= 4) break;
+    const u = await photoURL(id);
+    if (!u) continue;
+    const im = new Image(); im.src = u;
+    try { await im.decode(); imgs.push(im); } catch {}
+  }
+  // indeling uitrekenen
+  const c = document.createElement('canvas'), x = c.getContext('2d');
+  const wrap = (text, font, max) => { x.font = font; const out = []; let line = ''; for (const w of text.split(/\s+/)) { const tryLine = line ? line + ' ' + w : w; if (line && x.measureText(tryLine).width > max) { out.push(line); line = w; } else line = tryLine; } if (line) out.push(line); return out.slice(0, 3); };
+  const titleFont = `400 76px ${DISPLAY}`, title = wrap(t.name || 'Onze reis', titleFont, W - 2 * P);
+  const nC = f.cc.size, figs = [nC > 1 && [String(nC), 'landen'], [String(t.stops.length), t.stops.length === 1 ? 'plek' : 'plekken'], f.dist >= 1 && [nf.format(Math.round(f.dist)), 'kilometer'], f.nights > 0 && [String(f.nights), f.nights === 1 ? 'nacht' : 'nachten']].filter(Boolean);
+  const G = globe ? W : 0, gap = 14, inner = W - 2 * P, half = (inner - gap) / 2, tiles = [];
+  let y = (G ? G - 24 : P + 40) + title.length * 86 + 54 + (figs.length ? 170 : 20);
+  const rest = [...imgs];
+  if (rest.length % 2) { const hh = Math.round(inner * 9 / 16); tiles.push([rest.shift(), P, y, inner, hh]); y += hh + gap; }
+  while (rest.length) { tiles.push([rest.shift(), P, y, half, half], [rest.shift(), P + half + gap, y, half, half]); y += half + gap; }
+  const H = y + 96;
+  c.width = W; c.height = H;
+  x.fillStyle = BG; x.fillRect(0, 0, W, H);
+  // de bol: het vierkant rond het midden van de bol, zoals hij nu op het scherm staat
+  if (G) {
+    const snap = globe.snapshot(), d = snap.dpr, cw = snap.layers[0].width, ch = snap.layers[0].height;
+    let side = Math.min(2.2 * snap.vp.r * d, cw, ch), sx = snap.vp.cx * d - side / 2, sy = snap.vp.cy * d - side / 2;
+    sx = Math.max(0, Math.min(cw - side, sx)); sy = Math.max(0, Math.min(ch - side, sy));
+    const dx = (W - G) / 2;
+    for (const layer of snap.layers) x.drawImage(layer, sx, sy, side, side, dx, 0, G, G);
+    const g = x.createLinearGradient(0, G - 140, 0, G); g.addColorStop(0, 'rgba(11,28,38,0)'); g.addColorStop(1, BG);
+    x.fillStyle = g; x.fillRect(0, G - 140, W, 140);
+  }
+  // tekst
+  x.textBaseline = 'alphabetic'; x.fillStyle = CREAM;
+  let ty = G ? G - 24 : P + 40;
+  x.font = titleFont;
+  for (const line of title) { ty += 86; x.fillText(line, P, ty); }
+  x.font = `500 32px ${SANS}`; x.fillStyle = 'rgba(255,246,224,.72)';
+  ty += 54; x.fillText(when(t) || '', P, ty);
+  if (figs.length) {
+    const col = inner / figs.length;
+    figs.forEach(([v, k], i) => {
+      x.font = `400 64px ${DISPLAY}`; x.fillStyle = GOLD; x.fillText(v, P + i * col, ty + 100);
+      x.font = `600 24px ${SANS}`; x.fillStyle = 'rgba(255,246,224,.72)'; x.fillText(k.toUpperCase(), P + i * col, ty + 138);
+    });
+  }
+  // foto's, bijgesneden en met ronde hoeken
+  for (const [im, px, py, pw, ph] of tiles) {
+    const k = Math.max(pw / im.naturalWidth, ph / im.naturalHeight), sw = pw / k, sh = ph / k;
+    x.save(); x.beginPath(); x.roundRect ? x.roundRect(px, py, pw, ph, 24) : x.rect(px, py, pw, ph); x.clip();
+    x.drawImage(im, (im.naturalWidth - sw) / 2, (im.naturalHeight - sh) / 2, sw, sh, px, py, pw, ph);
+    x.restore();
+  }
+  x.font = `400 30px ${DISPLAY}`; x.fillStyle = 'rgba(255,246,224,.5)'; x.fillText('Onze wereldbol', P, H - 44);
+  return new Promise(res => c.toBlob(res, 'image/jpeg', 0.9));
 }
 
 function openTrip(trip, statusNew) {

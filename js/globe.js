@@ -508,6 +508,8 @@ export function createGlobe(glCanvas, ovCanvas, world, handlers = {}) {
     setNames(on) { if (on !== showNames) { showNames = on; request(); } },
     zoomBy(f) { cam.zoom = Math.max(1, Math.min(ZMAX, cam.zoom * f)); spin = false; request(); },
     get zoom() { return cam.zoom; },
+    // Stilstaand beeld: teken nu en geef beide lagen terug. Kopieer ze meteen, want de WebGL-laag is na dit moment weer leeg.
+    snapshot() { updateCamera(); drawGL(); drawOverlay(); return { layers: [glCanvas, ovCanvas], dpr, vp: { ...vp } }; },
     countryAt, redraw: request,
     countries: land.countries,
   };
