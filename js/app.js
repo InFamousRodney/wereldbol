@@ -1077,7 +1077,7 @@ function nowBlock(on) {
     stayBlock(stop),
     next && h('p', { class: 'next' }, next),
     h('div', { class: 'add-row' },
-      store.photos ? h('button', { class: 'btn', type: 'button', id: 'now-photo', onclick: () => file.click() }, icon('plus'), 'Foto') : null,
+      store && store.photos ? h('button', { class: 'btn', type: 'button', id: 'now-photo', onclick: () => file.click() }, icon('plus'), 'Foto') : null,
       h('button', { class: 'btn', type: 'button', id: 'now-note', onclick: () => quickNote(t, stop) }, icon('plus'), 'Notitie'),
       h('button', { class: 'btn', type: 'button', id: 'now-open', onclick: () => showTrip(t) }, 'Open reis')),
     file);
@@ -1735,6 +1735,7 @@ async function boot() {
   let first = true;
   store = await openStore((s, st) => {
     state = { trips: [], wishes: [], settings: {}, ...s }; status = st;
+    try { syncGlobe(); } catch (err) { console.error(err); }
     mergeRemote();
     if (regionsOn() && !regions) loadRegions().then(() => { syncGlobe(); renderView(); }, () => {});
     renderView(); syncGlobe();
@@ -1746,7 +1747,7 @@ async function boot() {
     }
   });
   if (store.mode === 'sync') { store.onSync = renderSync; store.onError = syncFailed; setTimeout(renderSync, 6100); addEventListener('online', renderSync); addEventListener('offline', renderSync); }
-  renderView(); // nu de opslag bekend is: toon wat van de opslagsoort afhangt
+  renderView(); syncGlobe(); // nu de opslag bekend is: toon wat van de opslagsoort afhangt
   checkInvite(); addEventListener('hashchange', checkInvite);
   justShared();
   carryOver().catch(() => toast('De reizen van deze telefoon konden niet worden meegenomen.'));
