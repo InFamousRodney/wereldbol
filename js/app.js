@@ -107,6 +107,19 @@ function daysUntil(date) {
   const [y, m, d] = date.split('-').map(Number), now = new Date();
   return Math.round((new Date(y, m - 1, d) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5);
 }
+// Een geplande reis is voorbij als de einddatum (of begin plus nachten) achter ons ligt.
+function tripOver(t) {
+  if (t.status === 'done' || !t.start || !DATE.test(t.start)) return false;
+  if (t.end && DATE.test(t.end) && t.end >= t.start) return daysUntil(t.end) < 0;
+  const [y, m, d] = t.start.split('-').map(Number), nights = (t.stops || []).reduce((a, x) => a + (+x.nights || 0), 0);
+  const e = new Date(y, m - 1, d + nights);
+  return daysUntil(`${e.getFullYear()}-${String(e.getMonth() + 1).padStart(2, '0')}-${String(e.getDate()).padStart(2, '0')}`) < 0;
+}
+function todoLine(t) {
+  if (t.status === 'done') return null;
+  const rows = (t.todos || []).filter(x => x.list === 'todo' && !x.done), late = rows.filter(x => x.due && DATE.test(x.due) && daysUntil(x.due) < 0).length;
+  return rows.length ? { text: `${rows.length} te regelen${late ? ` · ${late} te laat` : ''}`, late: !!late } : null;
+}
 function nextTrip() {
   let best = null;
   for (const t of state.trips) {
@@ -138,7 +151,6 @@ function totals() {
   const cc = new Set(), byCont = {}, regs = new Set();
   let dist = 0, nights = 0, co2 = 0, cost = 0, favs = 0, planDist = 0, planN = 0, far = null;
   const land = c => { if (!c) return; cc.add(c); const k = world.cont[c]; if (k) (byCont[k] ||= new Set()).add(c); };
-  if (home()) land(home().cc);
   for (const t of state.trips) {
     const f = tripFacts(t);
     if (t.status !== 'done') { planN++; planDist += f.dist; continue; }
@@ -346,26 +358,42 @@ function renderSync() {
 }
 function mark(kind) { return h('i', { class: 'mk mk-' + kind }); }
 function tripRow(t) {
+  const todo = todoLine(t), over = tripOver(t);
   return h('li', {}, h('button', { class: 'row', type: 'button', onclick: () => showTrip(t) },
     mark(t.status === 'done' ? 'done' : 'plan'),
-    h('span', {}, h('b', {}, t.name || 'Naamloze reis'), h('span', { class: 'sub' }, factLine(t))),
-    h('span', { class: 'when' }, when(t))));
+    h('span', {}, h('b', {}, t.name || 'Naamloze reis'), h('span', { class: 'sub' }, factLine(t)), todo && h('span', { class: 'sub todo' + (todo.late ? ' late' : '') }, todo.text)),
+    h('span', { class: 'when' }, when(t))),
+    over && h('div', { class: 'over' }, 'Deze reis is voorbij.', h('button', { class: 'btn', type: 'button', id: 'over-' + t.id, onclick: () => {
+      store.saveTrip({ ...structuredClone(t), status: 'done' }, t).catch(saveFailed);
+      toast(`${t.name || 'De reis'} staat nu bij Geweest.`);
+    } }, 'Zet op Geweest')));
 }
 function renderTrips(view) {
   const src = state;
   const byDate = (a, b) => (a.start || '9999').localeCompare(b.start || '9999');
   const plan = src.trips.filter(t => t.status !== 'done').sort(byDate);
-  const done = src.trips.filter(t => t.status === 'done').sort((a, b) => byDate(b, a));
+  const done = src.trips.filter(t => t.status === 'done').sort((a, b) => (b.start || b.end || '').localeCompare(a.start || a.end || ''));
   if (isEmpty()) view.append(h('div', { class: 'banner' }, h('b', {}, 'Jullie bol is nog leeg'), 'Voeg een reis toe die jullie al maakten, plan een nieuwe, of tik op de bol om een plek te prikken.'));
   const on = status.ready ? onTrip() : null;
   if (on) view.append(nowBlock(on));
   const nx0 = nextTrip(), nx = nx0 && on && nx0.t.id === on.t.id ? null : nx0;
   if (nx) view.append(h('button', { class: 'count', type: 'button', onclick: () => openTrip(nx.t) },
     h('span', { class: 'v' }, nx.d === 0 ? 'Vandaag' : String(nx.d)),
-    h('span', {}, nx.d === 0 ? 'vertrekken jullie: ' : nx.d === 1 ? 'dag tot ' : 'dagen tot ', h('b', {}, nx.t.name || 'de volgende reis'))));
+    h('span', {}, nx.d === 0 ? 'vertrekken jullie: ' : nx.d === 1 ? 'dag tot ' : 'dagen tot ', h('b', {}, nx.t.name || 'de volgende reis'),
+      todoLine(nx.t) && h('span', { class: 'todo' + (todoLine(nx.t).late ? ' late' : '') }, todoLine(nx.t).text))));
   view.append(h('div', { class: 'add-row' },
     h('button', { class: 'btn primary', type: 'button', id: 'new-done', disabled: !status.ready, onclick: () => openTrip(null, 'done') }, icon('plus'), 'Reis toevoegen'),
     h('button', { class: 'btn', type: 'button', id: 'new-plan', disabled: !status.ready, onclick: () => openTrip(null, 'plan') }, icon('plus'), 'Reis plannen')));
+  view.append(h('div', { class: 'group-h' }, h('h2', {}, 'Gepland'), h('span', {}, plan.length ? String(plan.length) : '')));
+  view.append(plan.length ? h('ul', { class: 'rows' }, plan.map(t => tripRow(t))) : h('p', { class: 'empty' }, 'Nog niets gepland. Begin een reis of maak er een van een droom.'));
+  view.append(h('div', { class: 'group-h' }, h('h2', {}, 'Geweest'), h('span', {}, done.length ? String(done.length) : '')));
+  // per jaar, nieuwste eerst; reizen zonder datum onderaan
+  const yearOf = t => (t.start || t.end || '').slice(0, 4), dated = done.filter(yearOf), undated = done.filter(t => !yearOf(t)), items = [];
+  let yr = '';
+  for (const t of dated) { if (yearOf(t) !== yr) { yr = yearOf(t); items.push(h('li', { class: 'year' }, yr)); } items.push(tripRow(t)); }
+  if (undated.length) { if (dated.length) items.push(h('li', { class: 'year' }, 'Zonder datum')); items.push(...undated.map(t => tripRow(t))); }
+  view.append(done.length ? h('ul', { class: 'rows' }, items) : h('p', { class: 'empty' }, 'Hier komen de reizen die jullie hebben gemaakt.'));
+  // hints staan onder de reizen, zodat het scherm met de reizen zelf begint
   // nog niet gedeeld: laat zien dat samen bijhouden kan, zonder dat je Instellingen hoeft te zoeken
   if (store && store.canShare && status.ready) view.append(h('button', { class: 'btn quiet wide', type: 'button', id: 'share-hint', onclick: () => goSettings('share-start') }, 'Samen bijhouden? Deel deze bol'));
   if (backupDue()) {
@@ -376,10 +404,6 @@ function renderTrips(view) {
         h('button', { class: 'btn', type: 'button', id: 'backup-go', onclick: () => goSettings('backup-save') }, 'Maak een back-up'),
         h('button', { class: 'btn quiet', type: 'button', id: 'backup-later', onclick: () => { lsSet(BACKUP_KEY + '.later', Date.now()); renderView(); } }, 'Later'))));
   }
-  view.append(h('div', { class: 'group-h' }, h('h2', {}, 'Gepland'), h('span', {}, plan.length ? String(plan.length) : '')));
-  view.append(plan.length ? h('ul', { class: 'rows' }, plan.map(t => tripRow(t))) : h('p', { class: 'empty' }, 'Nog niets gepland. Begin een reis of maak er een van een droom.'));
-  view.append(h('div', { class: 'group-h' }, h('h2', {}, 'Geweest'), h('span', {}, done.length ? String(done.length) : '')));
-  view.append(done.length ? h('ul', { class: 'rows' }, done.map(t => tripRow(t))) : h('p', { class: 'empty' }, 'Hier komen de reizen die jullie hebben gemaakt.'));
 }
 function renderWishes(view) {
   const src = state;
@@ -740,18 +764,21 @@ function openTrip(trip, statusNew) {
   const note = h('textarea', { id: 'trip-note', placeholder: 'Tips, adressen, wat je niet wilt vergeten', oninput: e => { item.note = e.target.value; touch(); } });
   note.value = item.note || '';
   const section = (id, title, ...body) => h('details', { class: 'sec', id }, h('summary', {}, title, h('span', { class: 'cnt', id: id + '-cnt' })), ...body);
+  // bij het plannen gebruik je de lijstjes het vaakst: dan staan ze boven de route
+  const planFirst = item.status !== 'done';
+  const lists = [section('sec-todo', 'Nog regelen', h('div', { id: 'list-todo' })), section('sec-pack', 'Inpakken', h('div', { id: 'list-pack' })), section('sec-cost', 'Budget', h('div', { id: 'list-cost' }))];
+  if (planFirst && item.todos.some(x => x.list === 'todo' && !x.done)) lists[0].open = true;
   ed.replaceChildren(
     ...(trip ? [editorTop(seg)] : [draftTop(), h('div', { class: 'ed-row' }, seg)]), name,
     h('div', { class: 'fields' }, field('Van', start), field('Tot', end)),
+    ...(planFirst ? lists : []),
     h('div', { class: 'group-h' }, h('h2', {}, 'Route')),
     h('div', { id: 'home-row' }),
     h('ol', { class: 'stops', id: 'stops' }),
     h('p', { class: 'totals', id: 'trip-totals' }),
     h('div', { class: 'add-row' }, h('button', { class: 'btn wide', type: 'button', id: 'add-stop', onclick: () => pickPlace('Plek toevoegen aan de route', addStop) }, icon('plus'), 'Plek toevoegen')),
     h('p', { class: 'hint' }, 'Of tik op de bol om een plek te prikken.'),
-    section('sec-todo', 'Nog regelen', h('div', { id: 'list-todo' })),
-    section('sec-pack', 'Inpakken', h('div', { id: 'list-pack' })),
-    section('sec-cost', 'Budget', h('div', { id: 'list-cost' })),
+    ...(planFirst ? [] : lists),
     h('div', { class: 'fields' }, field('Notities', note, true)),
     !trip ? '' : h('div', { class: 'ed-foot' }, h('button', { class: 'btn danger', type: 'button', id: 'trip-delete', onclick: () => confirmBox('Reis verwijderen?', `${item.name || 'Deze reis'} en de route verdwijnen. Dit kun je niet terugdraaien.`, 'Verwijder reis', () => {
       const ed0 = ui.editing; ed0.dirty = false; ed0.clash = null; ed0.fromReader = false; clearTimeout(saveT);
@@ -1093,7 +1120,7 @@ function openWish(wish, isNew) {
   const season = h('select', { id: 'wish-season', onchange: e => { item.season = e.target.value; touch(); } }, SEASONS.map(([v, l]) => h('option', { value: v, selected: item.season === v }, l)));
   const note = h('textarea', { id: 'wish-note', placeholder: 'Waarom willen jullie hierheen?', oninput: e => { item.note = e.target.value; touch(); } });
   note.value = item.note || '';
-  const plans = state.trips.filter(t => t.status !== 'done');
+  const plans = state.trips.filter(t => t.status !== 'done' && !tripOver(t));
   const target = h('select', { id: 'wish-target' }, h('option', { value: '' }, 'Een nieuwe reis'), plans.map(t => h('option', { value: t.id }, t.name || 'Naamloze reis')));
   $('editor').replaceChildren(
     ...(isNew ? [draftTop(), h('div', { class: 'ed-row' }, h('span', { class: 'lbl' }, countryName(item.cc) || 'Droomplek'))] : [editorTop(h('span', { class: 'lbl', style: 'padding-right:8px' }, countryName(item.cc) || 'Droomplek'))]), name,
@@ -1569,6 +1596,6 @@ async function boot() {
   carryOver().catch(() => toast('De reizen van deze telefoon konden niet worden meegenomen.'));
   if ('requestIdleCallback' in self) requestIdleCallback(() => loadCities().catch(() => {})); else setTimeout(() => loadCities().catch(() => {}), 1500);
   // Als losse app op het beginscherm: ook zonder internet te openen.
-  if (!(self.claude && self.claude.use) && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (!(self.claude && self.claude.use) && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 boot();
